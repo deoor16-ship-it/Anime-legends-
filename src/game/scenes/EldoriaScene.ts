@@ -2275,7 +2275,11 @@ export class EldoriaScene extends Phaser.Scene {
     const weapon = this.getEquippedWeapon();
     const cat = this.progress.transmogCategory ?? weapon.category;
     const { behavior } = getWeaponDesignSpec(weapon.id, cat);
-    const catCadence = cat === 'Espadão' ? 0.42 : cat === 'Katana' ? 0.3 : 0.34;
+    // cada arma tem seu tempo: leves são rápidas, pesadas demoram e batem forte
+    const catCadence = {
+      'Espadas Duplas': 0.28, Katana: 0.32, 'Espadão': 0.66, 'Lâminas Mágicas': 0.36, 'Lança': 0.46,
+      'Espada e Escudo': 0.42, 'Cajado Arcano': 0.54, 'Grimório': 0.5, Arco: 0.44, 'Armas Espirituais': 0.34,
+    }[cat];
     const baseCd = catCadence / Math.max(0.6, this.stats.attackSpeedMult * (isTransformed ? 1.18 : 1.0));
     this.attackCooldown = baseCd;
 

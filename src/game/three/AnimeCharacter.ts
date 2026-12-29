@@ -18,6 +18,55 @@ const CLIPS = {
 } as const;
 type ClipKey = keyof typeof CLIPS;
 
+/** Como cada arma é carregada: direção da lâmina parado e onde a segunda mão segura o cabo (m). */
+const CARRY: Partial<Record<WeaponCategory, { aim: [number, number, number]; support?: number; raise?: boolean }>> = {
+  'Espadão': { aim: [0.55, 0.75, 0.3], support: -0.14, raise: true },
+  Katana: { aim: [0.15, 0.2, -1], support: -0.13, raise: true },
+  'Lança': { aim: [0.1, 0.35, -1], support: -0.34, raise: true },
+  'Cajado Arcano': { aim: [0, 1, -0.12], raise: true },
+};
+
+/**
+ * Ritmo de cada golpe: [fração do tempo do jogo, fração da animação].
+ * Pesadas demoram a armar e descem de uma vez; katana saca num lampejo.
+ */
+const TIMING: Partial<Record<WeaponCategory, Array<[number, number]>>> = {
+  'Espadão': [[0, 0], [0.5, 0.18], [0.64, 0.45], [1, 1]],
+  Katana: [[0, 0], [0.34, 0.16], [0.44, 0.46], [1, 1]],
+  'Lança': [[0, 0], [0.32, 0.16], [0.46, 0.42], [1, 1]],
+  'Cajado Arcano': [[0, 0], [0.45, 0.2], [0.62, 0.42], [1, 1]],
+  'Grimório': [[0, 0], [0.4, 0.18], [0.6, 0.42], [1, 1]],
+};
+
+function retime(category: WeaponCategory, p: number): number {
+  const curve = TIMING[category];
+  if (!curve) return p;
+  for (let i = 1; i < curve.length; i++) {
+    const [t0, a0] = curve[i - 1];
+    const [t1, a1] = curve[i];
+    if (p <= t1) return a0 + ((p - t0) / (t1 - t0)) * (a1 - a0);
+  }
+  return 1;
+}
+
+/** Cinemática inversa curta (CCD): leva a mão até o ponto do cabo. */
+function reach(upper: THREE.Object3D, lower: THREE.Object3D, hand: THREE.Object3D, target: THREE.Vector3): void {
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const delta = new THREE.Quaternion();
+  const world = new THREE.Quaternion();
+  for (let i = 0; i < 6; i++) {
+    for (const bone of [lower, upper]) {
+      bone.updateWorldMatrix(true, true);
+      bone.getWorldPosition(a);
+      const from = hand.getWorldPosition(b).sub(a).normalize();
+      delta.setFromUnitVectors(from, target.clone().sub(a).normalize());
+      bone.getWorldQuaternion(world).premultiply(delta);
+      bone.quaternion.copy(bone.parent!.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(world));
+    }
+  }
+}
+
 const BONES: Record<string, VRMHumanBoneName> = {
   pelvis: 'hips', spine_01: 'spine', spine_02: 'chest', spine_03: 'upperChest', neck_01: 'neck', Head: 'head',
 };
@@ -202,6 +251,8 @@ export class AnimeCharacter {
   private stride = new Map<ClipKey, number>();
   private lastPos: THREE.Vector3 | null = null;
   private speed = 0;
+  private carry: (typeof CARRY)[WeaponCategory];
+  private mainGrip: THREE.Object3D | null = null;
   private landTimer = 0;
   private wasAirborne = false;
 
@@ -268,11 +319,17 @@ export class AnimeCharacter {
     sock.scale.setScalar(0.92 / this.root.scale.x);
     sock.add(weapon);
     hand.add(sock);
+    if (side === 'right') {
+      this.carry = CARRY[category];
+      this.mainGrip = weapon;
+    }
     this.held = this.held.filter((h) => h.side !== side).concat({ side, open: flat });
   }
 
   unequipAll(): void {
     this.held = [];
+    this.carry = undefined;
+    this.mainGrip = null;
   }
 
   /** Dedos em volta do cabo; a animação base deixa a mão aberta. */
@@ -291,6 +348,27 @@ export class AnimeCharacter {
     }
   }
 
+  /** Armas longas: antebraço à frente do corpo, em guarda. */
+  private raiseArm(): void {
+    const upper = this.vrm.humanoid.getNormalizedBoneNode('rightUpperArm')!;
+    const lower = this.vrm.humanoid.getNormalizedBoneNode('rightLowerArm')!;
+    const rest = new THREE.Vector3(1, 0, 0);
+    const u = new THREE.Quaternion().setFromUnitVectors(rest, new THREE.Vector3(0.25, -1, -0.15).normalize());
+    const f = new THREE.Quaternion().setFromUnitVectors(rest, new THREE.Vector3(-0.35, -0.05, -1).normalize());
+    upper.quaternion.copy(u);
+    lower.quaternion.copy(u.invert().multiply(f));
+  }
+
+  /** Segunda mão no cabo das armas de duas mãos. */
+  private supportHand(key: ClipKey): void {
+    const offset = this.carry?.support;
+    if (offset === undefined || !this.mainGrip || key === 'roll' || key === 'death' || key === 'sprint') return;
+    const bone = (n: VRMHumanBoneName) => this.vrm.humanoid.getRawBoneNode(n)!;
+    this.mainGrip.updateWorldMatrix(true, false);
+    const target = this.mainGrip.localToWorld(new THREE.Vector3(0, offset, 0));
+    reach(bone('leftUpperArm'), bone('leftLowerArm'), bone('leftHand'), target);
+  }
+
   /** Gira o punho para a arma apontar para a frente nas poses de locomoção. */
   private alignGrip(): void {
     for (const { side, open } of this.held) {
@@ -302,7 +380,8 @@ export class AnimeCharacter {
       for (let o: THREE.Object3D | null = hand; o && o !== this.vrm.humanoid.normalizedHumanBonesRoot; o = o.parent) chain.premultiply(o.quaternion);
       const axis = new THREE.Vector3(side === 'right' ? 1 : -1, 0, 0).applyQuaternion(chain);
       const have = (open ? new THREE.Vector3(0, -1, 0) : new THREE.Vector3(0, 0, -1)).applyQuaternion(chain).projectOnPlane(axis);
-      const want = (open ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0.15, -1)).projectOnPlane(axis);
+      const aim = side === 'right' ? this.carry?.aim : undefined;
+      const want = (open ? new THREE.Vector3(0, 1, 0) : aim ? new THREE.Vector3(...aim) : new THREE.Vector3(0, 0.15, -1)).projectOnPlane(axis);
       if (have.lengthSq() < 1e-4 || want.lengthSq() < 1e-4) continue;
       have.normalize();
       want.normalize();
@@ -312,6 +391,16 @@ export class AnimeCharacter {
       lower.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(local, angle / 2));
       const inHand = axis.clone().applyQuaternion(chain.clone().invert());
       hand.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(inHand, angle / 2));
+      // armas longas: o punho completa a inclinação que a torção sozinha não alcança
+      if (aim) {
+        const now = new THREE.Quaternion();
+        for (let o: THREE.Object3D | null = hand; o && o !== this.vrm.humanoid.normalizedHumanBonesRoot; o = o.parent) now.premultiply(o.quaternion);
+        const bend = new THREE.Quaternion().setFromUnitVectors(
+          new THREE.Vector3(0, 0, -1).applyQuaternion(now),
+          new THREE.Vector3(...aim).normalize()
+        );
+        hand.quaternion.copy(now.clone().multiply(hand.quaternion.clone().invert()).invert().multiply(bend.multiply(now)));
+      }
     }
   }
 
@@ -431,14 +520,18 @@ export class AnimeCharacter {
     next.paused = scrubbed;
     const stride = this.stride.get(key);
     next.timeScale = stride ? THREE.MathUtils.clamp(this.speed / stride, 0.6, 1.9) : 1;
-    if (scrubbed) next.time = THREE.MathUtils.clamp(anim === 'windup' ? 0.22 : progress, 0, 0.999) * next.getClip().duration;
+    if (scrubbed) next.time = THREE.MathUtils.clamp(anim === 'windup' ? 0.22 : isMove && this.style ? retime(this.style, progress) : progress, 0, 0.999) * next.getClip().duration;
     this.mixer.update(dt);
     if (!isMove && key !== 'roll' && key !== 'death') {
       this.straightenLegs();
-      if (key !== 'attack') this.alignGrip();
+      if (key !== 'attack') {
+        if (this.carry?.raise && key !== 'sprint') this.raiseArm();
+        this.alignGrip();
+      }
     }
     this.closeHands();
     this.vrm.update(dt);
+    this.supportHand(key);
   }
 
   dispose(): void {
