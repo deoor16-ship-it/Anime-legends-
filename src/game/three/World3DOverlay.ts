@@ -44,6 +44,7 @@ import {
 } from './Character3DBuilder';
 import { AnimeCharacter } from './AnimeCharacter';
 import { BladeTrail } from './BladeTrail';
+import { buildHeroWeapon, type HeroWeapon } from './HeroWeapons';
 import { createSpriteLabelTexture, World3DMaterialBank } from './World3DArchitecture';
 import {
   afterSoftwareDraw,
@@ -470,7 +471,7 @@ export class World3DOverlayController {
   private animeHeroRequested = false;
   private bladeTrails: Array<{ trail: BladeTrail; blade: THREE.Object3D; tip: number }> = [];
   private animeNpcs = new Map<THREE.Group, AnimeCharacter | null>();
-  private animeHeroWeapons: BuiltWeapon3D[] = [];
+  private animeHeroWeapons: HeroWeapon[] = [];
   private animeBosses = new Map<string, AnimeCharacter | null>();
   private playerShadow: THREE.Mesh;
   private comboRingOuter: THREE.Mesh;
@@ -4564,28 +4565,24 @@ export class World3DOverlayController {
       const category = st.equippedWeaponCategory;
       const sides: Array<'left' | 'right'> =
         category === 'Espadas Duplas' ? ['right', 'left'] : category === 'Arco' || category === 'Grimório' ? ['left'] : ['right'];
+      if (category === 'Espada e Escudo') sides.push('left');
       this.animeHeroWeapons = sides.map((side) => {
-        const built = buildWeapon3DModel(
-          st.equippedWeaponId,
-          category,
-          this.surfaceBumps.clothBump,
-          side === 'left' ? 'held_left' : 'held_right',
-          st.equippedWeaponRarity ?? 'Comum'
-        );
-        built.slashArcMesh.visible = false;
-        // ponta da lâmina no espaço da própria arma, antes de prender na mão
-        if (category !== 'Arco' && category !== 'Grimório') {
-          const tip = new THREE.Box3().setFromObject(built.root).max.y;
-          const tint: Record<string, number> = { Comum: 0x9fc4ff, Incomum: 0x45e07a, Rara: 0x3b9dff, 'Épica': 0xb266ff, 'Lendária': 0xffb020, 'Mítica': 0xff3b5c };
-          this.bladeTrails.push({ trail: new BladeTrail(this.scene, tint[st.equippedWeaponRarity ?? 'Comum'] ?? 0x9fc4ff), blade: built.root, tip });
-        }
+        const rarity = st.equippedWeaponRarity ?? 'Comum';
+        const built = buildHeroWeapon(st.equippedWeaponId, category, rarity, side);
+        const shield = category === 'Espada e Escudo' && side === 'left';
         const sock = new THREE.Group();
-        sock.rotation.x = -Math.PI / 2;
-        sock.scale.setScalar(0.55);
+        // arco e grimório ficam em pé; escudo de frente; lâminas apontam para a frente da mão
+        sock.rotation.set(category === 'Arco' || category === 'Grimório' || shield ? 0 : -Math.PI / 2, shield ? Math.PI : 0, 0);
+        sock.scale.setScalar(0.92);
         sock.add(built.root);
         hero.hold(sock, side);
+        if (!shield && category !== 'Arco' && category !== 'Grimório') {
+          const tint: Record<string, number> = { Comum: 0x9fc4ff, Incomum: 0x45e07a, Rara: 0x3b9dff, 'Épica': 0xb266ff, 'Lendária': 0xffb020, 'Mítica': 0xff3b5c };
+          this.bladeTrails.push({ trail: new BladeTrail(this.scene, tint[rarity] ?? 0x9fc4ff), blade: built.root, tip: built.tip });
+        }
         return built;
       });
+      hero.style = category;
     }
     void hero.wear(st.playerOutfitId).catch((e) => console.warn('Armadura indisponível:', e));
     hero.root.rotation.y = rig.root.rotation.y;

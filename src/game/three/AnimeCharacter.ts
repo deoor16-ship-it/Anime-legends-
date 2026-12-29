@@ -6,7 +6,8 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { VRM, VRMLoaderPlugin, VRMUtils, type VRMHumanBoneName } from '@pixiv/three-vrm';
 import type { CharacterAnimState } from './Character3DBuilder';
-import type { OutfitId } from '../../types/game';
+import type { OutfitId, WeaponCategory } from '../../types/game';
+import { combatClip, type MoveName } from './CombatPoses';
 import { equipArmor, type Armor } from './ArmorSystem';
 
 const CLIPS = {
@@ -150,7 +151,10 @@ export class AnimeCharacter {
   readonly root = new THREE.Group();
   private mixer: THREE.AnimationMixer;
   private actions = new Map<ClipKey, THREE.AnimationAction>();
-  private current: ClipKey | null = null;
+  private current: THREE.AnimationAction | null = null;
+  /** Define os golpes; sem categoria, usa o corte genérico (NPCs e chefe). */
+  style: WeaponCategory | null = null;
+  private combat = new Map<string, THREE.AnimationAction>();
   private restBones = new Map<VRMHumanBoneName, THREE.Matrix4>();
   private armor: Armor | null = null;
   private outfit: OutfitId | null = null;
@@ -214,16 +218,27 @@ export class AnimeCharacter {
     hand.add(object);
   }
 
+  private combatAction(move: MoveName): THREE.AnimationAction {
+    const key = `${this.style}:${move}`;
+    let action = this.combat.get(key);
+    if (!action) {
+      action = this.mixer.clipAction(combatClip(this.vrm, this.style!, move));
+      this.combat.set(key, action);
+    }
+    return action;
+  }
+
   /** `progress` (0..1) sincroniza golpes e esquivas com o tempo de combate do jogo. */
   update(anim: CharacterAnimState, progress: number, dt: number): void {
     const key = clipFor(anim);
-    const next = this.actions.get(key) ?? this.actions.get('idle')!;
-    if (key !== this.current) {
+    const isMove = this.style !== null && (anim.startsWith('atk') || anim === 'cast');
+    const next = isMove ? this.combatAction(anim as MoveName) : (this.actions.get(key) ?? this.actions.get('idle')!);
+    if (next !== this.current) {
       next.reset().play();
-      if (this.current) next.crossFadeFrom(this.actions.get(this.current)!, 0.12, false);
-      this.current = key;
+      if (this.current) next.crossFadeFrom(this.current, isMove ? 0.06 : 0.14, false);
+      this.current = next;
     }
-    const scrubbed = key === 'attack' || key === 'roll';
+    const scrubbed = isMove || key === 'attack' || key === 'roll';
     next.paused = scrubbed;
     if (scrubbed) next.time = THREE.MathUtils.clamp(anim === 'windup' ? 0.22 : progress, 0, 0.999) * next.getClip().duration;
     this.mixer.update(dt);
