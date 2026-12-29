@@ -50,7 +50,7 @@ function retime(category: WeaponCategory, p: number): number {
 }
 
 /** Cinemática inversa curta (CCD): leva a mão até o ponto do cabo. */
-function reach(upper: THREE.Object3D, lower: THREE.Object3D, hand: THREE.Object3D, target: THREE.Vector3): void {
+export function reach(upper: THREE.Object3D, lower: THREE.Object3D, hand: THREE.Object3D, target: THREE.Vector3): void {
   const a = new THREE.Vector3();
   const b = new THREE.Vector3();
   const delta = new THREE.Quaternion();

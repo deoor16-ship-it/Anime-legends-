@@ -35,7 +35,6 @@ import {
   buildDeoor3DRig,
   buildMonster3DRig,
   buildNpc3DRig,
-  buildStand3DRig,
   Character3DRig,
   CharacterAnimState,
   MonsterKind3D,
@@ -45,6 +44,7 @@ import {
 import { AnimeCharacter } from './AnimeCharacter';
 import { HIT_AT, WeaponFx } from './WeaponFx';
 import type { Gear } from './ArmorSystem';
+import { StandModel } from './StandModel';
 import { MONSTER_LOOKS, MonsterModel } from './MonsterModel';
 import { soundEngine, type StepSurface } from '../audio/SoundEngine';
 import { BladeTrail } from './BladeTrail';
@@ -486,7 +486,7 @@ export class World3DOverlayController {
   private comboRingInner: THREE.Mesh;
 
   private standGroup = new THREE.Group();
-  private standRig: Character3DRig | null = null;
+  private standRig: StandModel | null = null;
   private standRigKey = '';
   private standHaloGroup = new THREE.Group();
   private standHaloRing: THREE.Mesh;
@@ -3647,31 +3647,25 @@ export class World3DOverlayController {
       const sz3d = st.standSprite.y * PX_TO_3D;
       const standSurfY = this.getSurfaceHeightAt3D(st, sx3d, sz3d);
       this.standGroup.position.set(sx3d, standSurfY + (st.hidePlayerHero ? 0.14 + st.playerZ * PX_TO_3D : 0.2), sz3d);
-      if (!this.standRig || this.standRigKey !== st.standArchetypeId) {
-        if (this.standRig) {
-          this.standGroup.remove(this.standRig.root);
-          this.standRig.dispose();
-        }
-        this.standRig = buildStand3DRig(st.standArchetypeId);
-        this.standRigKey = st.standArchetypeId;
-        this.standGroup.add(this.standRig.root);
+      if (this.standRigKey !== st.standArchetypeId) {
+        const key = (this.standRigKey = st.standArchetypeId);
+        this.standRig?.dispose();
+        this.standRig = null;
+        StandModel.load(st.standArchetypeId, 2.15, this.isMobile)
+          .then((model) => {
+            if (this.disposed || this.standRigKey !== key) return model.dispose();
+            this.standRig = model;
+            this.standGroup.add(model.root);
+          })
+          .catch((e) => console.warn('Stand indisponível:', e));
       }
       const standAnimKey = st.standSprite.anims?.currentAnim?.key ?? '';
-      const isStandStrike = standAnimKey.includes('strike') || st.playerAnimName === 'atk3' || st.playerAnimName === 'atk1' || st.playerAnimName === 'atk2';
-      const isStandUlt = standAnimKey.includes('ultimate') || st.playerAnimName === 'cast';
-      const standWalk = st.hidePlayerHero && (Math.abs(st.velX) > 0.1 || Math.abs(st.velY) > 0.1);
-      animateCharacterRig(
-        this.standRig,
-        {
-          anim: isStandUlt ? 'atk_spin' : isStandStrike ? 'atk1' : standWalk ? 'run' : 'idle',
-          actionProgress: isStandStrike || isStandUlt ? Math.max(0.2, st.playerActionProgress || ((nowSec * 3.5) % 1)) : 0,
-          facingRad: isFP ? (st.firstPersonYawRad ?? st.playerFacingRad) : st.playerFacingRad,
-          isFloating: !st.hidePlayerHero,
-          opacity: st.hidePlayerHero ? 0.97 : st.standSprite.alpha * 0.88,
-        },
-        dt,
-        nowSec
-      );
+      const striking = standAnimKey.includes('strike') || /^atk/.test(st.playerAnimName);
+      const ultimate = standAnimKey.includes('ultimate') || st.playerAnimName === 'cast';
+      if (this.standRig) {
+        this.standRig.root.rotation.y = isFP ? (st.firstPersonYawRad ?? st.playerFacingRad) : st.playerFacingRad;
+        this.standRig.update(dt, { striking, ultimate, opacity: st.hidePlayerHero ? 1 : st.standSprite.alpha });
+      }
 
       const haloMat = this.standHaloRing.material as THREE.MeshStandardMaterial;
       haloMat.color.setHex(st.standColor);
