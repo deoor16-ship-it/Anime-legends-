@@ -285,6 +285,9 @@ export class AnimeCharacter {
   private stride = new Map<ClipKey, number>();
   private lastPos: THREE.Vector3 | null = null;
   private speed = 0;
+  /** Chamado quando um pé toca o chão andando ou correndo. */
+  onStep: ((running: boolean) => void) | null = null;
+  private lowFoot: 'left' | 'right' = 'left';
   private carry: (typeof CARRY)[WeaponCategory];
   private mainGrip: THREE.Object3D | null = null;
   private landTimer = 0;
@@ -379,6 +382,18 @@ export class AnimeCharacter {
       }
       const thumb = this.vrm.humanoid.getNormalizedBoneNode(`${side}ThumbProximal`);
       thumb?.quaternion.setFromAxisAngle(Y, s * (open ? 0.1 : 0.6));
+    }
+  }
+
+  /** O pé mais baixo troca quando o outro pousa: é o momento do passo. */
+  private detectStep(running: boolean): void {
+    const height = (side: 'left' | 'right') =>
+      this.vrm.humanoid.getRawBoneNode(`${side}Foot`)!.getWorldPosition(new THREE.Vector3()).y;
+    const diff = height('left') - height('right');
+    const low = diff < -0.02 ? 'left' : diff > 0.02 ? 'right' : this.lowFoot;
+    if (low !== this.lowFoot) {
+      this.lowFoot = low;
+      this.onStep?.(running);
     }
   }
 
@@ -567,6 +582,7 @@ export class AnimeCharacter {
     this.closeHands();
     this.vrm.update(dt);
     this.supportHand(key);
+    if (this.onStep && (key === 'walk' || key === 'run' || key === 'sprint')) this.detectStep(key !== 'walk');
   }
 
   dispose(): void {

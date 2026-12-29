@@ -154,6 +154,8 @@ interface BgmChannel {
   fadeOutAt: number | null;
 }
 
+export type StepSurface = 'grass' | 'stone' | 'wood' | 'water' | 'sand' | 'snow';
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
@@ -325,6 +327,21 @@ class SoundEngine {
     } else if (this.bgmDesired) {
       this.startBgm(this.bgmTheme);
     }
+  }
+
+  /** Passo no chão, disparado quando o pé da animação toca o solo. */
+  public playFootstep(surface: StepSurface, running: boolean): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus) return;
+    const [freq, q, length, gain] = {
+      grass: [900, 0.8, 0.09, 0.09], stone: [2100, 2.4, 0.05, 0.11], wood: [420, 3.5, 0.08, 0.14],
+      water: [1500, 0.9, 0.2, 0.13], sand: [650, 0.6, 0.11, 0.08], snow: [3200, 0.7, 0.12, 0.07],
+    }[surface];
+    const jitter = 0.85 + Math.random() * 0.3;
+    const level = gain * (running ? 1.35 : 1);
+    this.playSweptAirFoley(ctx, ctx.currentTime, length, freq * jitter, freq * 0.45 * jitter, q, level);
+    // o peso do corpo no chão
+    this.playModalResonance(ctx, ctx.currentTime, (surface === 'wood' ? 140 : 85) * jitter, [1], [level * 0.45], 0.06, 'sine');
   }
 
   public startBgm(theme?: BgmThemeId): void {
@@ -1095,14 +1112,24 @@ class SoundEngine {
         utter.pitch = 0.96;
         utter.rate = 0.96;
         utter.volume = Math.max(0, Math.min(1, 0.38 * this.mix.master * this.mix.voice));
-        window.speechSynthesis.speak(utter);
+        utter.onstart = () => this.duckMusic(true);
+      utter.onend = utter.onerror = () => this.duckMusic(false);
+      window.speechSynthesis.speak(utter);
       } catch {
         // Fallback gracefully if speechSynthesis is unavailable
       }
     }
   }
 
+  /** A música abaixa enquanto alguém fala. */
+  private duckMusic(on: boolean): void {
+    if (!this.ctx || !this.bgmMasterBus) return;
+    const level = this.muted ? 0 : this.mix.music * 0.44 * (on ? 0.35 : 1);
+    this.bgmMasterBus.gain.setTargetAtTime(level, this.ctx.currentTime, on ? 0.08 : 0.4);
+  }
+
   public stopVoiceSpeech(): void {
+    this.duckMusic(false);
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();

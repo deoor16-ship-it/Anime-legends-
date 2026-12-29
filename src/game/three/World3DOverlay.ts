@@ -46,6 +46,7 @@ import { AnimeCharacter } from './AnimeCharacter';
 import { HIT_AT, WeaponFx } from './WeaponFx';
 import type { Gear } from './ArmorSystem';
 import { MONSTER_LOOKS, MonsterModel } from './MonsterModel';
+import { soundEngine, type StepSurface } from '../audio/SoundEngine';
 import { BladeTrail } from './BladeTrail';
 import { buildHeroWeapon, type HeroWeapon } from './HeroWeapons';
 import { createSpriteLabelTexture, World3DMaterialBank } from './World3DArchitecture';
@@ -4539,6 +4540,7 @@ export class World3DOverlayController {
     this.waterParticleInstanced.instanceMatrix.needsUpdate = true;
   }
 
+  private stepSurface: StepSurface = 'grass';
   private weaponFx: WeaponFx | null = null;
   private fxMove = '';
   private fxProgress = 0;
@@ -4553,6 +4555,7 @@ export class World3DOverlayController {
         .then((hero) => {
           if (this.disposed) return hero.dispose();
           hero.brawn();
+          hero.onStep = (running) => soundEngine.playFootstep(this.stepSurface, running);
           this.animeHero = hero;
           this.playerGroup.add(hero.root);
         })
@@ -4595,6 +4598,13 @@ export class World3DOverlayController {
     void hero.wear(st.playerOutfitId, st.playerGear).catch((e) => console.warn('Armadura indisponível:', e));
     hero.root.rotation.y = rig.root.rotation.y;
     hero.root.position.y = st.playerZ * PX_TO_3D;
+    if (st.inDungeon) this.stepSurface = 'stone';
+    else if (st.inInterior) this.stepSurface = 'wood';
+    else {
+      const tile = String(st.worldData.tiles[Math.floor(st.player.y * PX_TO_3D)]?.[Math.floor(st.player.x * PX_TO_3D)] ?? '');
+      this.stepSurface = /water/.test(tile) ? 'water' : /bridge|wood/.test(tile) ? 'wood' : /snow|ice/.test(tile) ? 'snow'
+        : /sand|desert|dirt/.test(tile) ? 'sand' : /stone|cobble|road|plaza|path|ruin|floor/.test(tile) ? 'stone' : 'grass';
+    }
     hero.update(st.playerAnimName, st.playerActionProgress, dt);
     this.weaponFx ??= new WeaponFx(this.scene);
     const move = st.playerAnimName;
