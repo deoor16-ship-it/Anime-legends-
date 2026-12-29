@@ -1,7 +1,7 @@
 import { ComboHudSnapshot } from '../game/combat/ComboSystem';
 import { AtmosphereHudState } from '../game/world/AtmosphereSystem';
 
-export type GameScreenState = 'title' | 'playing' | 'paused' | 'gameover';
+export type GameScreenState = 'title' | 'loading' | 'playing' | 'paused' | 'gameover';
 
 export type Rarity =
   | 'Comum'
@@ -321,6 +321,46 @@ export type CameraPerspectiveMode = 'third_person' | 'first_person';
 export type DeviceControlMode = 'auto' | 'pc' | 'mobile';
 export type GraphicsQuality = 'auto' | 'high' | 'medium' | 'low';
 
+export type ControlActionId =
+  | 'moveUp'
+  | 'moveDown'
+  | 'moveLeft'
+  | 'moveRight'
+  | 'sprint'
+  | 'attack'
+  | 'heavy'
+  | 'jump'
+  | 'roll'
+  | 'dodge'
+  | 'interact'
+  | 'special'
+  | 'stand'
+  | 'standAttack'
+  | 'standUltimate'
+  | 'fruit'
+  | 'fruitSpecial'
+  | 'potion'
+  | 'skill1'
+  | 'skill2'
+  | 'skill3'
+  | 'skillsMenu'
+  | 'inventoryMenu'
+  | 'statusMenu'
+  | 'powersMenu'
+  | 'questsMenu'
+  | 'mapMenu'
+  | 'cameraToggle';
+
+export type KeybindMap = Record<ControlActionId, string>;
+
+export interface AudioMixSettings {
+  master: number;
+  sfx: number;
+  music: number;
+  ambient: number;
+  voice: number;
+}
+
 export interface GameSettings {
   muted: boolean;
   showTouchControls: 'auto' | 'always' | 'off';
@@ -329,6 +369,10 @@ export interface GameSettings {
   cameraShake: boolean;
   showDamageNumbers: boolean;
   cameraMode?: CameraPerspectiveMode;
+  mouseSensitivity?: number;
+  keybinds?: KeybindMap;
+  audioMix?: AudioMixSettings;
+  hudBottomCollapsed?: boolean;
 }
 
 export interface PlayerProgressState {

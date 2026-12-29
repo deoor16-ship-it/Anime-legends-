@@ -8,126 +8,193 @@ interface MinimapProps {
   onOpenFullMap: () => void;
 }
 
-const BASE_W = 288;
-const BASE_H = 216;
+// High-res offscreen world atlas (crisp roads, roofs, foliage, shoreline)
+const ATLAS_PX_PER_TILE = 8;
+const ATLAS_W = MAP_COLS * ATLAS_PX_PER_TILE;
+const ATLAS_H = MAP_ROWS * ATLAS_PX_PER_TILE;
+
+// Display canvas backing size (rendered crisp inside circular compass rim)
+const VIEW_SIZE = 320;
+// Local zoom window radius in world tiles around player (matches reference tight village zoom!)
+const VIEW_RADIUS_TILES = 22;
 
 export const Minimap: React.FC<MinimapProps> = ({ hud, onOpenFullMap }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  // Pre-render an illustrated miniature map of Eldoria matching the world layout
-  const terrainCanvas = useMemo(() => {
+  const terrainAtlas = useMemo(() => {
     const world = buildEldoriaWorld();
     const off = document.createElement('canvas');
-    off.width = BASE_W;
-    off.height = BASE_H;
+    off.width = ATLAS_W;
+    off.height = ATLAS_H;
     const ctx = off.getContext('2d');
     if (!ctx) return off;
 
-    const tileW = BASE_W / MAP_COLS;
-    const tileH = BASE_H / MAP_ROWS;
+    const s = ATLAS_PX_PER_TILE;
 
+    // 1. Base painterly biome tiles with soft checkerboard warmth
     for (let ty = 0; ty < MAP_ROWS; ty++) {
       for (let tx = 0; tx < MAP_COLS; tx++) {
         const t = world.tiles[ty][tx];
+        const alt = ((tx * 7 + ty * 13) & 3) === 0;
         const checker = (tx + ty) % 2 === 0;
-        let color = checker ? '#2f943f' : '#298537';
-        if (t === 'flower') color = '#4ade80';
-        else if (t === 'path') color = checker ? '#d6a468' : '#c69357';
-        else if (t === 'cobble') color = checker ? '#7f90a8' : '#6f7e94';
-        else if (t === 'water') color = checker ? '#0ea5e9' : '#0284c7';
-        else if (t === 'bridge') color = '#b45309';
-        else if (t === 'ruin') color = '#52647e';
-        else if (t === 'void') color = '#4c1d95';
-        else if (t === 'dark_grass') color = checker ? '#2c1e4d' : '#21173b';
-        else if (t === 'farmland') color = '#855329';
-        else if (t === 'cliff') color = '#475569';
-        else if (t === 'snow') color = '#e2e8f0';
-        else if (t === 'ice') color = '#7dd3fc';
-        else if (t === 'sand') color = '#eab308';
-        else if (t === 'coral_sand') color = '#f4b59c';
-        else if (t === 'volcanic') color = '#3b2f35';
-        else if (t === 'lava') color = '#f97316';
-        else if (t === 'bamboo') color = '#22c55e';
-        else if (t === 'sakura_grass') color = '#f472b6';
-        else if (t === 'mushroom_floor') color = '#0f766e';
-        else if (t === 'canyon') color = '#c2410c';
-        else if (t === 'lavender') color = '#7e22ce';
+        let color = checker ? '#5ca156' : '#53944e';
+        if (alt && t === 'grass') color = '#66aa5e';
+        if (t === 'flower') color = '#76bc6a';
+        else if (t === 'path') color = checker ? '#c8a878' : '#be9c6b';
+        else if (t === 'cobble') color = checker ? '#9ea7b3' : '#8f9aa8';
+        else if (t === 'water') color = checker ? '#3ba9c9' : '#2f96b8';
+        else if (t === 'bridge') color = '#b9834c';
+        else if (t === 'ruin') color = '#69788b';
+        else if (t === 'void') color = '#58308d';
+        else if (t === 'dark_grass') color = checker ? '#3a2a5e' : '#302250';
+        else if (t === 'farmland') color = checker ? '#9a6b3e' : '#8c5f35';
+        else if (t === 'cliff') color = '#596678';
+        else if (t === 'snow') color = checker ? '#e9f0f7' : '#dce6f2';
+        else if (t === 'ice') color = '#8ad3f5';
+        else if (t === 'sand') color = checker ? '#dfc26e' : '#d4b560';
+        else if (t === 'coral_sand') color = '#ebb7a0';
+        else if (t === 'volcanic') color = '#463a42';
+        else if (t === 'lava') color = '#eb7734';
+        else if (t === 'bamboo') color = checker ? '#4fa85a' : '#45964f';
+        else if (t === 'sakura_grass') color = checker ? '#e9a3c5' : '#de95b9';
+        else if (t === 'mushroom_floor') color = '#1f7a73';
+        else if (t === 'canyon') color = '#be6234';
+        else if (t === 'lavender') color = '#8d55bd';
         ctx.fillStyle = color;
-        ctx.fillRect(tx * tileW, ty * tileH, Math.ceil(tileW), Math.ceil(tileH));
+        ctx.fillRect(tx * s, ty * s, s, s);
       }
     }
 
-    // Soft shoreline foam outline on water edges
-    ctx.fillStyle = 'rgba(186, 230, 253, 0.35)';
+    // 2. Soft dark borders around paths & cobblestone plazas for crisp readability
+    ctx.fillStyle = 'rgba(72, 54, 34, 0.25)';
     for (let ty = 1; ty < MAP_ROWS - 1; ty++) {
       for (let tx = 1; tx < MAP_COLS - 1; tx++) {
-        if (world.tiles[ty][tx] === 'water') {
+        const cur = world.tiles[ty][tx];
+        if (cur === 'path') {
+          if (world.tiles[ty - 1][tx] !== 'path' && world.tiles[ty - 1][tx] !== 'cobble') {
+            ctx.fillRect(tx * s, ty * s, s, 1.5);
+          }
+          if (world.tiles[ty + 1][tx] !== 'path' && world.tiles[ty + 1][tx] !== 'cobble') {
+            ctx.fillRect(tx * s, (ty + 1) * s - 1.5, s, 1.5);
+          }
+        } else if (cur === 'water') {
           const nearLand =
             world.tiles[ty - 1][tx] !== 'water' ||
             world.tiles[ty + 1][tx] !== 'water' ||
             world.tiles[ty][tx - 1] !== 'water' ||
             world.tiles[ty][tx + 1] !== 'water';
           if (nearLand) {
-            ctx.fillRect(tx * tileW, ty * tileH, Math.ceil(tileW), Math.ceil(tileH));
+            ctx.fillStyle = 'rgba(204, 245, 255, 0.6)';
+            ctx.fillRect(tx * s, ty * s, s, s);
+            ctx.fillStyle = 'rgba(72, 54, 34, 0.25)';
           }
         }
       }
     }
 
-    // Valdora central fountain plaza ring
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 1.2;
+    // 3. Valdora central marble fountain plaza highlight
+    const fx = 49.5 * s;
+    const fy = 31.5 * s;
+    ctx.fillStyle = '#aeb9c7';
     ctx.beginPath();
-    ctx.arc(49.5 * tileW, 31.5 * tileH, 3.8, 0, Math.PI * 2);
+    ctx.arc(fx, fy, 2.2 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#e5edf7';
+    ctx.lineWidth = 1.6;
     ctx.stroke();
-    ctx.fillStyle = '#38bdf8';
+    ctx.fillStyle = '#47c4e6';
     ctx.beginPath();
-    ctx.arc(49.5 * tileW, 31.5 * tileH, 1.8, 0, Math.PI * 2);
+    ctx.arc(fx, fy, 1.3 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#d7f7ff';
+    ctx.beginPath();
+    ctx.arc(fx - 2, fy - 2, 0.45 * s, 0, Math.PI * 2);
     ctx.fill();
 
-    // Illustrated volumetric props & roofs
+    // 4. Crisp architectural props (houses, roofs, walls, stylized foliage)
     for (const p of world.props) {
-      const px = p.tx * tileW;
-      const py = p.ty * tileH;
-      if (p.kind === 'tree_sakura') {
-        ctx.fillStyle = '#ec4899';
-        ctx.beginPath();
-        ctx.arc(px, py, 2.2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#fbcfe8';
-        ctx.fillRect(px - 0.8, py - 0.8, 1.2, 1.2);
-      } else if (p.kind === 'tree' || p.kind === 'pine' || p.kind === 'palm' || p.kind === 'bamboo_stalk') {
-        ctx.fillStyle = '#14532d';
-        ctx.beginPath();
-        ctx.arc(px, py, 1.9, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = p.kind === 'bamboo_stalk' ? '#4ade80' : '#22c55e';
-        ctx.fillRect(px - 0.6, py - 0.8, 1.2, 1.2);
-      } else if (p.kind === 'tree_void' || p.kind === 'obsidian_spire' || p.kind === 'giant_mushroom') {
-        ctx.fillStyle = p.kind === 'giant_mushroom' ? '#0f766e' : '#6b21a8';
-        ctx.beginPath();
-        ctx.arc(px, py, 2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = p.kind === 'giant_mushroom' ? '#5eead4' : '#c084fc';
-        ctx.fillRect(px - 0.6, py - 0.6, 1, 1);
-      } else if (p.kind === 'house' || p.kind === 'tavern') {
-        const w = p.kind === 'tavern' ? 6 : 4.6;
-        const h = p.kind === 'tavern' ? 4.8 : 3.8;
-        ctx.fillStyle = '#1e3a8a';
+      const px = (p.tx + 0.5) * s;
+      const py = (p.ty + 0.5) * s;
+      if (p.kind === 'house' || p.kind === 'tavern') {
+        const w = p.kind === 'tavern' ? s * 3.8 : s * 2.9;
+        const h = p.kind === 'tavern' ? s * 2.9 : s * 2.3;
+        ctx.fillStyle = 'rgba(14, 24, 38, 0.35)';
+        ctx.fillRect(px - w / 2 + 2.5, py - h / 2 + 3, w, h);
+        ctx.fillStyle = p.kind === 'tavern' ? '#6c4936' : '#355c8e';
         ctx.fillRect(px - w / 2, py - h / 2, w, h);
-        ctx.fillStyle = '#3b82f6';
-        ctx.fillRect(px - w / 2 + 0.6, py - h / 2 + 0.5, w - 1.2, h * 0.6);
+        ctx.fillStyle = p.kind === 'tavern' ? '#a66d46' : '#5382ba';
+        ctx.fillRect(px - w / 2 + 1.5, py - h / 2 + 1.5, w - 3, h * 0.52);
+        // Roof ridge highlight
+        ctx.fillStyle = 'rgba(255, 244, 224, 0.42)';
+        ctx.fillRect(px - w / 2 + 2, py - 0.8, w - 4, 1.6);
       } else if (p.kind === 'house_red' || p.kind === 'windmill' || p.kind === 'pagoda') {
-        ctx.fillStyle = '#991b1b';
-        ctx.fillRect(px - 2.3, py - 2, 4.6, 4);
-        ctx.fillStyle = '#ef4444';
-        ctx.fillRect(px - 1.7, py - 1.5, 3.4, 2.4);
+        const w = s * 2.8;
+        const h = s * 2.3;
+        ctx.fillStyle = 'rgba(14, 24, 38, 0.35)';
+        ctx.fillRect(px - w / 2 + 2, py - h / 2 + 2.5, w, h);
+        ctx.fillStyle = '#8b3e34';
+        ctx.fillRect(px - w / 2, py - h / 2, w, h);
+        ctx.fillStyle = '#bc5a49';
+        ctx.fillRect(px - w / 2 + 1.5, py - h / 2 + 1.5, w - 3, h * 0.52);
       } else if (p.kind === 'watchtower' || p.kind === 'cave_mouth' || p.kind === 'portal_dungeon') {
-        ctx.fillStyle = p.kind === 'portal_dungeon' ? '#a855f7' : '#cbd5e1';
-        ctx.fillRect(px - 2, py - 1.5, 4, 3.5);
+        ctx.fillStyle = p.kind === 'portal_dungeon' ? '#9333ea' : '#4a5568';
+        ctx.beginPath();
+        ctx.arc(px, py, s * 1.15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = p.kind === 'portal_dungeon' ? '#e879f9' : '#cbd5e1';
+        ctx.beginPath();
+        ctx.arc(px, py, s * 0.6, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.kind === 'tree_sakura') {
+        ctx.fillStyle = 'rgba(22, 34, 20, 0.25)';
+        ctx.beginPath();
+        ctx.arc(px + 2, py + 2.2, s * 1.25, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#d9699b';
+        ctx.beginPath();
+        ctx.arc(px, py, s * 1.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#f9bcd6';
+        ctx.beginPath();
+        ctx.arc(px - 2.2, py - 2.2, s * 0.68, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (
+        p.kind === 'tree' ||
+        p.kind === 'pine' ||
+        p.kind === 'palm' ||
+        p.kind === 'bamboo_stalk'
+      ) {
+        ctx.fillStyle = 'rgba(18, 36, 18, 0.28)';
+        ctx.beginPath();
+        ctx.arc(px + 2, py + 2.2, s * 1.18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#2d6833';
+        ctx.beginPath();
+        ctx.arc(px, py, s * 1.12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = p.kind === 'bamboo_stalk' ? '#65c96f' : '#4d9b4d';
+        ctx.beginPath();
+        ctx.arc(px - 2, py - 2.2, s * 0.66, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.kind === 'tree_void' || p.kind === 'obsidian_spire' || p.kind === 'giant_mushroom') {
+        ctx.fillStyle = p.kind === 'giant_mushroom' ? '#136b66' : '#4d277d';
+        ctx.beginPath();
+        ctx.arc(px, py, s * 1.05, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = p.kind === 'giant_mushroom' ? '#6ce6d8' : '#ba85f7';
+        ctx.beginPath();
+        ctx.arc(px - 1.5, py - 1.5, s * 0.52, 0, Math.PI * 2);
+        ctx.fill();
       } else if (p.kind === 'frost_crystal' || p.kind === 'crystal_amber' || p.kind === 'coral_reef') {
-        ctx.fillStyle = p.kind === 'crystal_amber' ? '#fbbf24' : p.kind === 'coral_reef' ? '#fb7185' : '#bae6fd';
-        ctx.fillRect(px - 1, py - 1, 2.4, 2.4);
+        ctx.fillStyle =
+          p.kind === 'crystal_amber'
+            ? '#f5be4f'
+            : p.kind === 'coral_reef'
+              ? '#f28291'
+              : '#9ee6fc';
+        ctx.beginPath();
+        ctx.arc(px, py, s * 0.65, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
 
@@ -141,7 +208,13 @@ export const Minimap: React.FC<MinimapProps> = ({ hud, onOpenFullMap }) => {
     if (!ctx) return;
 
     const { minimap, inDungeon, inInterior } = hud;
-    ctx.clearRect(0, 0, BASE_W, BASE_H);
+    ctx.clearRect(0, 0, VIEW_SIZE, VIEW_SIZE);
+
+    ctx.save();
+    // Strict circular clip inside compass dial
+    ctx.beginPath();
+    ctx.arc(VIEW_SIZE / 2, VIEW_SIZE / 2, VIEW_SIZE / 2 - 2, 0, Math.PI * 2);
+    ctx.clip();
 
     if (inDungeon || inInterior || minimap.interiorBounds) {
       const bounds = minimap.interiorBounds ?? {
@@ -151,182 +224,305 @@ export const Minimap: React.FC<MinimapProps> = ({ hud, onOpenFullMap }) => {
         maxY: 29440,
         accent: '#a855f7',
       };
-      ctx.fillStyle = '#090b1a';
-      ctx.fillRect(0, 0, BASE_W, BASE_H);
+      ctx.fillStyle = '#0f1726';
+      ctx.fillRect(0, 0, VIEW_SIZE, VIEW_SIZE);
 
-      const pad = 8;
+      const pad = 34;
       const spanX = Math.max(1, bounds.maxX - bounds.minX);
       const spanY = Math.max(1, bounds.maxY - bounds.minY);
-      const toDx = (wx: number) => pad + ((wx - bounds.minX) / spanX) * (BASE_W - pad * 2);
-      const toDy = (wy: number) => pad + ((wy - bounds.minY) / spanY) * (BASE_H - pad * 2);
+      const toDx = (wx: number) => pad + ((wx - bounds.minX) / spanX) * (VIEW_SIZE - pad * 2);
+      const toDy = (wy: number) => pad + ((wy - bounds.minY) / spanY) * (VIEW_SIZE - pad * 2);
 
       if (bounds.kind) {
         const layout = generateDungeonInterior(bounds.kind as DungeonInteriorKind);
-        const tw = (BASE_W - pad * 2) / layout.cols;
-        const th = (BASE_H - pad * 2) / layout.rows;
+        const tw = (VIEW_SIZE - pad * 2) / layout.cols;
+        const th = (VIEW_SIZE - pad * 2) / layout.rows;
         for (let ty = 0; ty < layout.rows; ty++) {
           for (let tx = 0; tx < layout.cols; tx++) {
             const tile = layout.tiles[ty][tx];
-            if (tile === 'wall') ctx.fillStyle = '#334155';
-            else if (tile === 'table_prop') ctx.fillStyle = '#b45309';
-            else if (tile === 'exit_pad') ctx.fillStyle = '#38bdf8';
-            else if (tile === 'wood_floor') ctx.fillStyle = '#633720';
-            else if (tile === 'magma_floor') ctx.fillStyle = '#4c1d24';
-            else if (tile === 'void_floor') ctx.fillStyle = '#2e1065';
-            else ctx.fillStyle = '#1e293b';
+            if (tile === 'wall') ctx.fillStyle = '#3e4f66';
+            else if (tile === 'table_prop') ctx.fillStyle = '#b47439';
+            else if (tile === 'exit_pad') ctx.fillStyle = '#48c8eb';
+            else if (tile === 'wood_floor') ctx.fillStyle = '#75462b';
+            else if (tile === 'magma_floor') ctx.fillStyle = '#5c252c';
+            else if (tile === 'void_floor') ctx.fillStyle = '#381e6e';
+            else ctx.fillStyle = '#253349';
             ctx.fillRect(pad + tx * tw, pad + ty * th, Math.ceil(tw), Math.ceil(th));
           }
         }
         for (const ch of layout.chests) {
-          ctx.fillStyle = '#facc15';
+          ctx.fillStyle = '#f5cb5c';
           ctx.fillRect(
             pad + (ch.tx + 0.15) * tw,
             pad + (ch.ty + 0.15) * th,
-            Math.max(3, tw * 0.7),
-            Math.max(3, th * 0.7)
+            Math.max(5, tw * 0.7),
+            Math.max(5, th * 0.7)
           );
         }
-      } else {
-        ctx.strokeStyle = bounds.accent;
-        ctx.lineWidth = 2;
-        ctx.strokeRect(pad, pad, BASE_W - pad * 2, BASE_H - pad * 2);
       }
-
-      ctx.strokeStyle = bounds.accent;
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(pad, pad, BASE_W - pad * 2, BASE_H - pad * 2);
 
       for (const e of minimap.enemies) {
         if (e.x < bounds.minX - 20 || e.x > bounds.maxX + 20 || e.y < bounds.minY - 20 || e.y > bounds.maxY + 20) continue;
-        const ex = toDx(e.x);
-        const ey = toDy(e.y);
         ctx.fillStyle = e.isBoss ? '#facc15' : '#ef4444';
         ctx.beginPath();
-        ctx.arc(ex, ey, e.isBoss ? 4 : 2.5, 0, Math.PI * 2);
+        ctx.arc(toDx(e.x), toDy(e.y), e.isBoss ? 8 : 5, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      const px = toDx(minimap.playerX);
-      const py = toDy(minimap.playerY);
-      drawPlayerArrow(ctx, px, py, minimap.facingX, minimap.facingY);
+      drawPlayerChevron(
+        ctx,
+        toDx(minimap.playerX),
+        toDy(minimap.playerY),
+        minimap.facingX,
+        minimap.facingY
+      );
+      ctx.restore();
       return;
     }
 
-    // Illustrated overworld terrain
-    ctx.drawImage(terrainCanvas, 0, 0);
+    // Overworld zoomed local map centered cleanly on Deoor
+    ctx.fillStyle = '#2d7a94';
+    ctx.fillRect(0, 0, VIEW_SIZE, VIEW_SIZE);
 
-    const scaleX = BASE_W / Math.max(1, minimap.worldWidth);
-    const scaleY = BASE_H / Math.max(1, minimap.worldHeight);
+    const playerAtlasX = (minimap.playerX / TILE_SIZE) * ATLAS_PX_PER_TILE;
+    const playerAtlasY = (minimap.playerY / TILE_SIZE) * ATLAS_PX_PER_TILE;
+    const srcHalf = VIEW_RADIUS_TILES * ATLAS_PX_PER_TILE;
 
-    // Landmarks (Awakening Crystal / Portals)
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(
+      terrainAtlas,
+      playerAtlasX - srcHalf,
+      playerAtlasY - srcHalf,
+      srcHalf * 2,
+      srcHalf * 2,
+      0,
+      0,
+      VIEW_SIZE,
+      VIEW_SIZE
+    );
+
+    const toLocalX = (wx: number) =>
+      VIEW_SIZE / 2 + (((wx - minimap.playerX) / TILE_SIZE) / (VIEW_RADIUS_TILES * 2)) * VIEW_SIZE;
+    const toLocalY = (wy: number) =>
+      VIEW_SIZE / 2 + (((wy - minimap.playerY) / TILE_SIZE) / (VIEW_RADIUS_TILES * 2)) * VIEW_SIZE;
+
+    const clampToRim = (lx: number, ly: number, margin = 22) => {
+      const dx = lx - VIEW_SIZE / 2;
+      const dy = ly - VIEW_SIZE / 2;
+      const maxR = VIEW_SIZE / 2 - margin;
+      const d = Math.hypot(dx, dy);
+      if (d <= maxR) return { x: lx, y: ly, clamped: false };
+      return {
+        x: VIEW_SIZE / 2 + (dx / d) * maxR,
+        y: VIEW_SIZE / 2 + (dy / d) * maxR,
+        clamped: true,
+      };
+    };
+
+    // Landmarks (Awakening crystal / Dungeon portals)
     for (const lm of minimap.landmarks) {
-      const lx = lm.x * scaleX;
-      const ly = lm.y * scaleY;
-      ctx.fillStyle = lm.kind === 'crystal' ? '#f43f5e' : '#38bdf8';
-      ctx.strokeStyle = '#090d16';
-      ctx.lineWidth = 1;
+      const lx = toLocalX(lm.x);
+      const ly = toLocalY(lm.y);
+      if (Math.hypot(lx - VIEW_SIZE / 2, ly - VIEW_SIZE / 2) > VIEW_SIZE / 2 + 10) continue;
+      ctx.fillStyle = lm.kind === 'crystal' ? '#fb7185' : '#60d6ff';
+      ctx.strokeStyle = '#09111f';
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.moveTo(lx, ly - 3.8);
-      ctx.lineTo(lx + 3.8, ly);
-      ctx.lineTo(lx, ly + 3.8);
-      ctx.lineTo(lx - 3.8, ly);
+      ctx.moveTo(lx, ly - 8);
+      ctx.lineTo(lx + 8, ly);
+      ctx.lineTo(lx, ly + 8);
+      ctx.lineTo(lx - 8, ly);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
     }
 
-    // NPCs (Bright Emerald + Gold ring dots)
+    // NPCs (Crisp Emerald dots)
     for (const npc of minimap.npcs) {
-      const nx = npc.x * scaleX;
-      const ny = npc.y * scaleY;
+      const nx = toLocalX(npc.x);
+      const ny = toLocalY(npc.y);
+      if (Math.hypot(nx - VIEW_SIZE / 2, ny - VIEW_SIZE / 2) > VIEW_SIZE / 2) continue;
       ctx.fillStyle = '#4ade80';
-      ctx.strokeStyle = '#052e16';
-      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = '#092412';
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(nx, ny, 2.7, 0, Math.PI * 2);
+      ctx.arc(nx, ny, 5.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
 
-    // Enemies & World Boss
+    // Enemies & World Bosses
     for (const e of minimap.enemies) {
       if (e.x > MAP_COLS * TILE_SIZE || e.y > MAP_ROWS * TILE_SIZE) continue;
-      const ex = e.x * scaleX;
-      const ey = e.y * scaleY;
+      const ex = toLocalX(e.x);
+      const ey = toLocalY(e.y);
+      if (Math.hypot(ex - VIEW_SIZE / 2, ey - VIEW_SIZE / 2) > VIEW_SIZE / 2) continue;
       if (e.isBoss) {
         ctx.fillStyle = '#c084fc';
         ctx.strokeStyle = '#fef08a';
-        ctx.lineWidth = 1.3;
+        ctx.lineWidth = 2.6;
         ctx.beginPath();
-        ctx.moveTo(ex, ey - 4.8);
-        ctx.lineTo(ex + 4.8, ey);
-        ctx.lineTo(ex, ey + 4.8);
-        ctx.lineTo(ex - 4.8, ey);
+        ctx.moveTo(ex, ey - 9);
+        ctx.lineTo(ex + 9, ey);
+        ctx.lineTo(ex, ey + 9);
+        ctx.lineTo(ex - 9, ey);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
       } else {
         ctx.fillStyle = '#ef4444';
+        ctx.strokeStyle = '#2d0909';
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.arc(ex, ey, 2.0, 0, Math.PI * 2);
+        ctx.arc(ex, ey, 4.4, 0, Math.PI * 2);
         ctx.fill();
+        ctx.stroke();
       }
     }
 
-    // Custom Pinned Map Destination Beacon
-    if (hud.pinnedMapTarget) {
-      const tx = hud.pinnedMapTarget.x * scaleX;
-      const ty = hud.pinnedMapTarget.y * scaleY;
-      const ppx = minimap.playerX * scaleX;
-      const ppy = minimap.playerY * scaleY;
+    // Pinned Destination OR Active Quest Golden Pin '!'
+    const pinTarget = hud.pinnedMapTarget;
+    if (pinTarget) {
+      const p = clampToRim(toLocalX(pinTarget.x), toLocalY(pinTarget.y), 24);
       ctx.save();
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.8)';
-      ctx.lineWidth = 1.2;
-      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = 'rgba(248, 206, 102, 0.78)';
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([6, 5]);
       ctx.beginPath();
-      ctx.moveTo(ppx, ppy);
-      ctx.lineTo(tx, ty);
+      ctx.moveTo(VIEW_SIZE / 2, VIEW_SIZE / 2);
+      ctx.lineTo(p.x, p.y);
       ctx.stroke();
       ctx.setLineDash([]);
-
-      ctx.fillStyle = '#38bdf8';
-      ctx.strokeStyle = '#fefce8';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.arc(tx, ty, 3.6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      drawQuestPin(ctx, p.x, p.y);
       ctx.restore();
+    } else if (hud.activeQuest && minimap.npcs.length > 0) {
+      // Guide softly toward the quest giver NPC matching reference screenshot
+      const giverMatch = minimap.npcs.find((n) =>
+        n.name.toLowerCase().includes(hud.activeQuest!.giver.toLowerCase())
+      );
+      if (giverMatch) {
+        const p = clampToRim(toLocalX(giverMatch.x), toLocalY(giverMatch.y), 24);
+        drawQuestPin(ctx, p.x, p.y);
+      }
     }
 
-    // Player (Deoor) glowing compass arrow
-    drawPlayerArrow(ctx, minimap.playerX * scaleX, minimap.playerY * scaleY, minimap.facingX, minimap.facingY);
-  }, [hud, terrainCanvas]);
+    // Subtle soft inner vignette so the gilded-teal compass rim feels recessed & optical
+    const vig = ctx.createRadialGradient(
+      VIEW_SIZE / 2,
+      VIEW_SIZE / 2,
+      VIEW_SIZE * 0.34,
+      VIEW_SIZE / 2,
+      VIEW_SIZE / 2,
+      VIEW_SIZE * 0.5
+    );
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, 'rgba(7, 22, 34, 0.48)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, VIEW_SIZE, VIEW_SIZE);
+
+    // Player glowing cyan directional chevron arrow in center
+    drawPlayerChevron(ctx, VIEW_SIZE / 2, VIEW_SIZE / 2, minimap.facingX, minimap.facingY);
+
+    ctx.restore();
+  }, [hud, terrainAtlas]);
+
+  const mapTitle = hud.inDungeon ? 'Dungeon' : hud.inInterior ? 'Interior' : 'Eldoria';
 
   return (
-    <button
-      type="button"
-      onClick={onOpenFullMap}
-      data-testid="hud-minimap"
-      title="Abrir Mapa de Eldoria [M]"
-      aria-label="Minimapa de Eldoria — clique para abrir o mapa completo"
-      className="pointer-events-auto group relative overflow-hidden rounded-xl border border-amber-300/45 bg-[#070b1d]/58 shadow-[0_8px_22px_rgba(4,6,20,0.58)] ring-1 ring-inset ring-cyan-300/25 hover:border-cyan-300 transition-colors cursor-pointer"
-    >
-      <canvas
-        ref={canvasRef}
-        width={BASE_W}
-        height={BASE_H}
-        className="block w-[116px] h-[85px] sm:w-[172px] sm:h-[126px] opacity-90"
-      />
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-[#070b1d]/68 px-2 py-0.5 text-[10px] font-semibold text-slate-100 border-t border-amber-300/35 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
-        <span className="truncate">{hud.inDungeon ? 'Dungeon' : hud.inInterior ? 'Interior' : 'Eldoria'}</span>
-        <span className="font-mono-num text-amber-300 font-bold">[M]</span>
-      </div>
-    </button>
+    <div className="pointer-events-auto flex flex-col items-center">
+      {/* Sleek floating region title pill matching reference */}
+      <button
+        type="button"
+        onClick={onOpenFullMap}
+        title="Abrir Mapa Completo [M]"
+        className="mb-[-4px] z-10 rounded-full border border-[#8fbcd4]/55 bg-[#0e1b2c]/90 px-3.5 py-0.5 text-[11px] font-bold tracking-wide text-[#eff6fc] shadow-[0_4px_12px_rgba(4,9,18,0.65)] backdrop-blur-sm hover:border-[#f0be73] hover:text-[#ffe7bd] transition-colors cursor-pointer"
+      >
+        {mapTitle}
+      </button>
+
+      {/* Circular metallic-rimmed compass minimap */}
+      <button
+        type="button"
+        onClick={onOpenFullMap}
+        data-testid="hud-minimap"
+        title="Abrir Mapa de Eldoria [M]"
+        aria-label="Minimapa de Eldoria — clique para abrir o mapa completo"
+        className="group relative h-[126px] w-[126px] sm:h-[158px] sm:w-[158px] rounded-full p-[4px] bg-gradient-to-br from-[#9cd9c8] via-[#599db4] to-[#c9a86c] shadow-[0_10px_28px_rgba(3,9,20,0.72),0_0_22px_rgba(92,196,204,0.28)] hover:scale-[1.03] transition-transform cursor-pointer"
+      >
+        <div className="relative h-full w-full overflow-hidden rounded-full border border-[#142a3b] bg-[#163447]">
+          <canvas
+            ref={canvasRef}
+            width={VIEW_SIZE}
+            height={VIEW_SIZE}
+            className="block h-full w-full"
+          />
+          {/* Subtle inner compass hairline ring */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-[2px] rounded-full border border-[#d6f4f0]/40"
+          />
+        </div>
+
+        {/* Cardinal Compass Letters */}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-[8px] left-1/2 -translate-x-1/2 text-[9px] font-black leading-none text-[#e9fbfa] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]"
+        >
+          N
+        </span>
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-[6px] left-1/2 -translate-x-1/2 text-[9px] font-black leading-none text-[#d2ebe8] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]"
+        >
+          S
+        </span>
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute left-[7px] top-1/2 -translate-y-1/2 text-[9px] font-black leading-none text-[#d2ebe8] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]"
+        >
+          O
+        </span>
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute right-[7px] top-1/2 -translate-y-1/2 text-[9px] font-black leading-none text-[#d2ebe8] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]"
+        >
+          L
+        </span>
+      </button>
+    </div>
   );
 };
 
-function drawPlayerArrow(
+function drawQuestPin(ctx: CanvasRenderingContext2D, x: number, y: number) {
+  ctx.save();
+  ctx.translate(x, y);
+  // Drop shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.38)';
+  ctx.beginPath();
+  ctx.ellipse(0, 2, 7, 3.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Golden teardrop pin
+  ctx.fillStyle = '#f2be49';
+  ctx.strokeStyle = '#332005';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.bezierCurveTo(-9, -10, -10, -22, 0, -22);
+  ctx.bezierCurveTo(10, -22, 9, -10, 0, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Inner crisp '!'
+  ctx.fillStyle = '#1c1204';
+  ctx.font = '900 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('!', 0, -12.5);
+  ctx.restore();
+}
+
+function drawPlayerChevron(
   ctx: CanvasRenderingContext2D,
   px: number,
   py: number,
@@ -336,22 +532,22 @@ function drawPlayerArrow(
   const angle = Math.atan2(fy, fx);
   ctx.save();
   ctx.translate(px, py);
-  // Subtle cyan radar pulse ring around Deoor
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
-  ctx.lineWidth = 1.2;
+  // Soft luminous cyan glow halo
+  ctx.fillStyle = 'rgba(72, 219, 251, 0.28)';
   ctx.beginPath();
-  ctx.arc(0, 0, 5.8, 0, Math.PI * 2);
-  ctx.stroke();
+  ctx.arc(0, 0, 14, 0, Math.PI * 2);
+  ctx.fill();
 
   ctx.rotate(angle);
-  ctx.fillStyle = '#fef08a';
-  ctx.strokeStyle = '#090d16';
-  ctx.lineWidth = 1.5;
+  ctx.fillStyle = '#6ce6ff';
+  ctx.strokeStyle = '#072235';
+  ctx.lineWidth = 2.6;
+  ctx.lineJoin = 'round';
   ctx.beginPath();
-  ctx.moveTo(6.2, 0);
-  ctx.lineTo(-3.6, -3.8);
-  ctx.lineTo(-1.8, 0);
-  ctx.lineTo(-3.6, 3.8);
+  ctx.moveTo(11, 0);
+  ctx.lineTo(-8, -8);
+  ctx.lineTo(-3.5, 0);
+  ctx.lineTo(-8, 8);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();

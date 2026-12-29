@@ -140,6 +140,40 @@ const fetchOnce = (path: string) => {
   return p;
 };
 
+export const CORE_PRELOAD_MODELS: ReadonlyArray<{ path: string; label: string }> = [
+  { path: 'deoor.glb', label: 'Carregando modelo de Deoor...' },
+  { path: 'corrompido.glb', label: 'Invocando o Guardião Corrompido...' },
+  { path: 'anim/KinemIQ_Mannequin.glb', label: 'Preparando esqueleto de animação...' },
+  { path: 'anim/Idle_with_a_sword.glb', label: 'Carregando postura de combate...' },
+  { path: 'anim/Run_jog_forwards.glb', label: 'Carregando movimentação...' },
+  { path: 'anim/Sword_slash.glb', label: 'Afinando golpes de espada...' },
+  { path: 'anim/Dodge_roll.glb', label: 'Carregando esquivas e saltos...' },
+  { path: 'npc/lyra.glb', label: 'Reunindo moradores de Valdora...' },
+  { path: 'npc/borin.glb', label: 'Preparando a forja de Borin...' },
+  { path: 'npc/eron.glb', label: 'Despertando Eron e o Altar...' },
+];
+
+export async function preloadCoreModelAssets(
+  onProgress?: (fraction: number, label: string) => void
+): Promise<void> {
+  const total = CORE_PRELOAD_MODELS.length;
+  let completed = 0;
+  onProgress?.(0, CORE_PRELOAD_MODELS[0]?.label ?? 'Carregando Eldoria...');
+
+  await Promise.all(
+    CORE_PRELOAD_MODELS.map(async (item) => {
+      try {
+        await fetchOnce(item.path);
+      } catch {
+        // Fallback rigs handle missing assets gracefully
+      } finally {
+        completed += 1;
+        onProgress?.(completed / total, item.label);
+      }
+    })
+  );
+}
+
 async function loadGltf(path: string, vrm = false): Promise<GLTF> {
   const loader = new GLTFLoader();
   if (vrm) loader.register((parser) => new VRMLoaderPlugin(parser));

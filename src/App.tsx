@@ -9,8 +9,14 @@ import {
   PauseModal,
   SettingsModal,
 } from './components/PauseAndOutcomeModals';
+import { LoadingScreen } from './components/LoadingScreen';
 import { StandCutInOverlay } from './components/StandCutInOverlay';
 import { TitleScreen } from './components/TitleScreen';
+import {
+  clampMouseSensitivity,
+  doesCodeMatchBinding,
+  resolveKeybinds,
+} from './data/controlsConfig';
 import { ARMOR_CATALOG, WEAPON_CATALOG } from './data/items';
 import {
   abandonQuestInProgress,
@@ -31,6 +37,7 @@ import { getNpcDialogue, getSecondaryDialogueNode } from './data/quests';
 import { DEFAULT_SETTINGS, clearSaveGame, loadGame, saveGame } from './data/saveSystem';
 import { soundEngine } from './game/audio/SoundEngine';
 import { EldoriaScene } from './game/scenes/EldoriaScene';
+import { preloadCoreModelAssets } from './game/three/AnimeCharacter';
 import { World3DOverlayController } from './game/three/World3DOverlay';
 import {
   cycleCameraMode,
@@ -64,6 +71,14 @@ export default function App() {
   const [settings, setSettings] = useState<GameSettings>(() => loadGame()?.settings ?? DEFAULT_SETTINGS);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showCreditsModal, setShowCreditsModal] = useState(false);
+  const [loadingState, setLoadingState] = useState<{
+    visible: boolean;
+    fading: boolean;
+    progress: number;
+    stage: string;
+  }>({ visible: false, fading: false, progress: 0, stage: 'Preparando Eldoria...' });
+  const bootTokenRef = useRef(0);
+  const firstFrameResolveRef = useRef<(() => void) | null>(null);
 
   const [progress, setProgress] = useState<PlayerProgressState>(() => createInitialPlayerProgress());
   const progressRef = useRef<PlayerProgressState>(progress);
@@ -104,6 +119,8 @@ export default function App() {
   const cameraMode: CameraPerspectiveMode = normalizeCameraMode(settings.cameraMode);
   const cameraModeRef = useRef<CameraPerspectiveMode>(cameraMode);
   cameraModeRef.current = cameraMode;
+  const mouseSensRef = useRef<number>(clampMouseSensitivity(settings.mouseSensitivity));
+  mouseSensRef.current = clampMouseSensitivity(settings.mouseSensitivity);
 
   const effectiveDeviceMode = resolveEffectiveDeviceMode(
     settings.deviceMode,
@@ -130,10 +147,34 @@ export default function App() {
     document.body.dataset.state = screen;
   }, [screen]);
 
-  // Sync audio mute (SFX + Ocarina BGM)
+  // Sync audio mute (SFX + Ocarina BGM) & channel mix
   useEffect(() => {
     soundEngine.syncMute(settings.muted);
   }, [settings.muted]);
+
+  useEffect(() => {
+    soundEngine.syncAudioMix(settings.audioMix);
+  }, [settings.audioMix]);
+
+  // Sync live keybinds to active Phaser scene
+  useEffect(() => {
+    sceneRef.current?.setKeybinds(settings.keybinds);
+  }, [settings.keybinds]);
+
+  const applySettingsUpdate = useCallback(
+    (updater: GameSettings | ((prev: GameSettings) => GameSettings)) => {
+      setSettings((prev) => {
+        const updated = typeof updater === 'function' ? updater(prev) : updater;
+        if (existingSave) {
+          const nextSave = { ...existingSave, settings: updated };
+          saveGame(nextSave);
+          setExistingSave(nextSave);
+        }
+        return updated;
+      });
+    },
+    [existingSave]
+  );
 
   const syncStageSizes = useCallback(() => {
     const el = mountRef.current;
@@ -201,7 +242,8 @@ export default function App() {
         const mx = e.movementX || 0;
         const my = e.movementY || 0;
         if (mx !== 0 || my !== 0) {
-          sceneRef.current?.adjustFirstPersonLook(-mx * 0.0048, -my * 0.0044);
+          const sens = mouseSensRef.current;
+          sceneRef.current?.adjustFirstPersonLook(-mx * 0.0048 * sens, -my * 0.0044 * sens);
         }
         return;
       }
@@ -227,7 +269,8 @@ export default function App() {
       const dy = e.clientY - prev.y;
       fpMouseLastRef.current = { x: e.clientX, y: e.clientY };
       if (Math.abs(dx) < 220 && Math.abs(dy) < 220 && (dx !== 0 || dy !== 0)) {
-        sceneRef.current?.adjustFirstPersonLook(-dx * 0.0056, -dy * 0.0048);
+        const sens = mouseSensRef.current;
+        sceneRef.current?.adjustFirstPersonLook(-dx * 0.0056 * sens, -dy * 0.0048 * sens);
       }
     };
 
@@ -242,7 +285,10 @@ export default function App() {
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) * 0.001));
       lastTs = now;
       if (fpEdgePanDirRef.current !== 0 && !document.pointerLockElement) {
-        sceneRef.current?.adjustFirstPersonLook(fpEdgePanDirRef.current * 1.85 * dt, 0);
+        sceneRef.current?.adjustFirstPersonLook(
+          fpEdgePanDirRef.current * 1.85 * mouseSensRef.current * dt,
+          0
+        );
       }
       rafId = requestAnimationFrame(stepEdgePan);
     };
@@ -272,22 +318,59 @@ export default function App() {
 
   const bootGameSession = useCallback(
     (initialProgress: PlayerProgressState, spawnPos?: { x: number; y: number }) => {
+      const token = ++bootTokenRef.current;
       destroyPhaser();
       setProgress(initialProgress);
       progressRef.current = initialProgress;
       setOutcome(null);
       setActiveDialogue(null);
       setSheetTab(null);
-      setScreen('playing');
-      document.body.dataset.state = 'playing';
+      setScreen('loading');
+      document.body.dataset.state = 'loading';
+      setLoadingState({
+        visible: true,
+        fading: false,
+        progress: 4,
+        stage: 'Conectando aos registros de Eldoria...',
+      });
 
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
 
-      // Mount Phaser on next microtask so mountRef container is present
-      requestAnimationFrame(() => {
-        if (!mountRef.current) return;
+      const startSession = async () => {
+        // 1. Real preload of Deoor, boss, animations & main NPCs into AnimeCharacter memory cache
+        await preloadCoreModelAssets((fraction, label) => {
+          if (bootTokenRef.current !== token) return;
+          setLoadingState({
+            visible: true,
+            fading: false,
+            progress: 4 + fraction * 68,
+            stage: label,
+          });
+        });
+
+        if (bootTokenRef.current !== token) return;
+        setLoadingState({
+          visible: true,
+          fading: false,
+          progress: 78,
+          stage: 'Construindo o mundo 3D de Eldoria...',
+        });
+
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        if (bootTokenRef.current !== token || !mountRef.current) return;
+
+        let resolvedFirstFrame = false;
+        const firstFramePromise = new Promise<void>((resolve) => {
+          firstFrameResolveRef.current = () => {
+            if (resolvedFirstFrame) return;
+            resolvedFirstFrame = true;
+            firstFrameResolveRef.current = null;
+            resolve();
+          };
+        });
+
         const scene = new EldoriaScene();
         scene.configure(
           initialProgress,
@@ -335,10 +418,15 @@ export default function App() {
             },
             onWorld3DSync: (state) => {
               world3DRef.current?.updateSync(state);
+              if (firstFrameResolveRef.current) {
+                firstFrameResolveRef.current();
+              }
             },
             onWorld3DSlash: (x, y, angle, color, scale) => {
               world3DRef.current?.spawnSlashPulse(x, y, angle, color, scale);
             },
+            onScreenToWorldPx: (clientX, clientY) =>
+              world3DRef.current?.screenToWorldPx(clientX, clientY) ?? null,
           },
           spawnPos,
           cameraModeRef.current
@@ -370,13 +458,48 @@ export default function App() {
 
         phaserGameRef.current = game;
         sceneRef.current = scene;
+        scene.setKeybinds(settings.keybinds);
 
         if (threeMountRef.current) {
           world3DRef.current = new World3DOverlayController(threeMountRef.current);
           world3DRef.current.setGraphicsQuality(settings.graphicsQuality ?? 'auto');
         }
         requestAnimationFrame(() => syncStageSizes());
-      });
+
+        // 2. Wait for first real 3D frame (with bounded fallback so loading never hangs)
+        setLoadingState({
+          visible: true,
+          fading: false,
+          progress: 90,
+          stage: 'Iluminando a Vila de Valdora...',
+        });
+        await Promise.race([
+          firstFramePromise,
+          new Promise<void>((resolve) => window.setTimeout(resolve, 1400)),
+        ]);
+
+        if (bootTokenRef.current !== token) return;
+        setLoadingState({
+          visible: true,
+          fading: false,
+          progress: 100,
+          stage: 'Bem-vindo a Eldoria!',
+        });
+
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 220));
+        if (bootTokenRef.current !== token) return;
+        setScreen('playing');
+        document.body.dataset.state = 'playing';
+        setLoadingState((prev) => ({ ...prev, fading: true }));
+
+        window.setTimeout(() => {
+          if (bootTokenRef.current === token) {
+            setLoadingState((prev) => ({ ...prev, visible: false, fading: false }));
+          }
+        }, 520);
+      };
+
+      void startSession();
     },
     [destroyPhaser, settings, syncStageSizes]
   );
@@ -436,7 +559,7 @@ export default function App() {
   // Global keyboard shortcuts during play
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (screen === 'title' || screen === 'gameover') return;
+      if (screen === 'title' || screen === 'loading' || screen === 'gameover') return;
 
       if (e.code === 'Escape' || e.code === 'KeyP') {
         if (showSettingsModal) {
@@ -454,35 +577,30 @@ export default function App() {
         return;
       }
 
-      if (screen !== 'playing' || activeDialogue) return;
+      if (screen !== 'playing' || activeDialogue || showSettingsModal) return;
 
-      if (e.code === 'KeyI' || e.code === 'Tab') {
+      const kb = resolveKeybinds(settings);
+      if (doesCodeMatchBinding(e.code, kb.inventoryMenu) || e.code === 'Tab') {
         e.preventDefault();
         setSheetTab((prev) => (prev === 'inventory' ? null : 'inventory'));
-      } else if (e.code === 'KeyU') {
+      } else if (doesCodeMatchBinding(e.code, kb.skillsMenu)) {
         setSheetTab((prev) => (prev === 'skills' ? null : 'skills'));
-      } else if (e.code === 'KeyC') {
+      } else if (doesCodeMatchBinding(e.code, kb.statusMenu)) {
         setSheetTab((prev) => (prev === 'attributes' ? null : 'attributes'));
-      } else if (e.code === 'KeyL') {
+      } else if (doesCodeMatchBinding(e.code, kb.questsMenu)) {
         setSheetTab((prev) => (prev === 'quests' ? null : 'quests'));
-      } else if (e.code === 'KeyM') {
+      } else if (doesCodeMatchBinding(e.code, kb.mapMenu)) {
         setSheetTab((prev) => (prev === 'map' ? null : 'map'));
-      } else if (e.code === 'KeyV') {
+      } else if (doesCodeMatchBinding(e.code, kb.powersMenu)) {
         setSheetTab((prev) => (prev === 'powers' ? null : 'powers'));
-      } else if (e.code === 'KeyN' && !sheetTab) {
+      } else if (doesCodeMatchBinding(e.code, kb.cameraToggle) && !sheetTab) {
         const nextMode = cycleCameraMode(cameraModeRef.current);
-        setSettings((prev) => {
-          const updated = { ...prev, cameraMode: nextMode };
-          if (existingSave) {
-            saveGame({ ...existingSave, settings: updated });
-          }
-          return updated;
-        });
+        applySettingsUpdate((prev) => ({ ...prev, cameraMode: nextMode }));
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [screen, activeDialogue, sheetTab, showSettingsModal, existingSave]);
+  }, [screen, activeDialogue, sheetTab, showSettingsModal, settings, applySettingsUpdate]);
 
   const commitProgressUpdate = useCallback((updater: (draft: PlayerProgressState) => void) => {
     const cloned: PlayerProgressState = JSON.parse(JSON.stringify(progressRef.current));
@@ -637,7 +755,7 @@ export default function App() {
             // com o mouse capturado o Phaser não recebe o clique
             if (e.button === 0) sceneRef.current?.triggerTouchAction('attack');
             else if (e.button === 2) sceneRef.current?.triggerTouchAction('heavy');
-          } else {
+          } else if (cameraModeRef.current === 'first_person') {
             try {
               const targetCanvas = threeMountRef.current?.querySelector('canvas') as
                 | (HTMLCanvasElement & { requestPointerLock?: () => Promise<void> | void })
@@ -726,30 +844,27 @@ export default function App() {
       )}
 
       {/* Active Gameplay HUD */}
-      {screen !== 'title' && hud && (
+      {screen !== 'title' && screen !== 'loading' && hud && (
         <GameHud
           hud={hud}
           muted={settings.muted}
           cameraMode={cameraMode}
+          keybinds={resolveKeybinds(settings)}
+          bottomCollapsed={Boolean(settings.hudBottomCollapsed)}
+          onToggleBottomCollapsed={(collapsed) => {
+            applySettingsUpdate((prev) => ({ ...prev, hudBottomCollapsed: collapsed }));
+          }}
           modalOpen={activeDialogue !== null || sheetTab !== null || screen === 'paused' || screen === 'gameover'}
           showTouchControls={showTouchControls}
           onToggleMute={() => {
-            const next = { ...settings, muted: !settings.muted };
-            setSettings(next);
+            applySettingsUpdate((prev) => ({ ...prev, muted: !prev.muted }));
           }}
           onCycleCameraMode={() => {
             const nextMode = cycleCameraMode(cameraMode);
-            setSettings((prev) => {
-              const updated = { ...prev, cameraMode: nextMode };
-              if (existingSave) {
-                const nextSave = { ...existingSave, settings: updated };
-                saveGame(nextSave);
-                setExistingSave(nextSave);
-              }
-              return updated;
-            });
+            applySettingsUpdate((prev) => ({ ...prev, cameraMode: nextMode }));
           }}
           onPause={() => setScreen('paused')}
+          onOpenSettings={() => setShowSettingsModal(true)}
           onOpenTab={(t) => setSheetTab(t)}
           onVirtualMove={(vx, vy) => sceneRef.current?.setVirtualMove(vx, vy)}
           onTouchAction={(action) => sceneRef.current?.triggerTouchAction(action)}
@@ -1007,12 +1122,7 @@ export default function App() {
         <SettingsModal
           settings={settings}
           onUpdate={(next) => {
-            setSettings(next);
-            if (existingSave) {
-              const updated = { ...existingSave, settings: next };
-              saveGame(updated);
-              setExistingSave(updated);
-            }
+            applySettingsUpdate(next);
           }}
           onRestartGraphics={handleRestartGraphics}
           onClose={() => setShowSettingsModal(false)}
@@ -1020,6 +1130,15 @@ export default function App() {
       )}
 
       {showCreditsModal && <CreditsModal onClose={() => setShowCreditsModal(false)} />}
+
+      {/* Game Loading Screen */}
+      {loadingState.visible && (
+        <LoadingScreen
+          progress={loadingState.progress}
+          stage={loadingState.stage}
+          fading={loadingState.fading}
+        />
+      )}
     </div>
   );
 }

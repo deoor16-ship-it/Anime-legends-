@@ -26,10 +26,18 @@ import {
   getSkillRank,
 } from '../../data/skills';
 import {
+  DEFAULT_KEYBINDS,
+  computeWorldAimVector,
+  doesCodeMatchBinding,
+  normalizeKeybinds,
+} from '../../data/controlsConfig';
+import {
   CameraPerspectiveMode,
+  ControlActionId,
   EquipmentSlot,
   DerivedStats,
   HudSnapshot,
+  KeybindMap,
   NpcId,
   PlayerProgressState,
   Rarity,
@@ -323,6 +331,7 @@ export interface EldoriaSceneBridge {
   onStandSummon?: (standName: string, ultimateName: string, color: number) => void;
   onWorld3DSync?: (state: World3DSyncState) => void;
   onWorld3DSlash?: (x: number, y: number, angle: number, color: number, scale: number) => void;
+  onScreenToWorldPx?: (clientX: number, clientY: number) => { x: number; y: number } | null;
 }
 
 export class EldoriaScene extends Phaser.Scene {
@@ -342,6 +351,9 @@ export class EldoriaScene extends Phaser.Scene {
   private standTransformDurationSec = 6.5;
   private standKeyDownAtMs = 0;
   private standKeyHoldTriggered = false;
+  private keybinds: KeybindMap = { ...DEFAULT_KEYBINDS };
+  private lastPointerClient: { x: number; y: number } | null = null;
+  private lastPointerUsedForAim = false;
   private prologueGrantedTempStand = false;
   private inPrologue = false;
   private prologueEnding = false;
@@ -1185,6 +1197,89 @@ export class EldoriaScene extends Phaser.Scene {
     this.updateAtmosphere(0);
   }
 
+  public setKeybinds(next?: Partial<KeybindMap>): void {
+    this.keybinds = normalizeKeybinds(next);
+  }
+
+  private isActionHeld(action: ControlActionId): boolean {
+    const binding = this.keybinds[action];
+    if (!binding) return false;
+    for (const code of this.keysPressed) {
+      if (doesCodeMatchBinding(code, binding)) return true;
+    }
+    return false;
+  }
+
+  private triggerBoundAction(code: string): boolean {
+    const kb = this.keybinds;
+    if (doesCodeMatchBinding(code, kb.attack)) {
+      this.performAttack();
+      return true;
+    }
+    if (doesCodeMatchBinding(code, kb.heavy)) {
+      this.performHeavyAttack();
+      return true;
+    }
+    if (doesCodeMatchBinding(code, kb.dodge)) {
+      this.performDodge();
+      return true;
+    }
+    if (doesCodeMatchBinding(code, kb.roll)) {
+      this.performRoll();
+      return true;
+    }
+    if (doesCodeMatchBinding(code, kb.jump)) {
+      this.performJump();
+      return true;
+    }
+    if (doesCodeMatchBinding(code, kb.special)) {
+      this.performWeaponSpecial();
+      return true;
+    }
+    if (doesCodeMatchBinding(code, kb.fruitSpecial)) {
+      this.performFruitSpecial();
+      return true;
+    }
+    if (doesCodeMatchBinding(code, kb.skill1)) {
+      this.performClassActiveSkill(0);
+      return true;
+    }
+    if (doesCodeMatchBinding(code, kb.skill2)) {
+      this.performClassActiveSkill(1);
+      return true;
+    }
+    if (doesCodeMatchBinding(code, kb.skill3)) {
+      this.performClassActiveSkill(2);
+      return true;
+    }
+    if (doesCodeMatchBinding(code, kb.stand)) {
+      this.standKeyDownAtMs = performance.now();
+      this.standKeyHoldTriggered = false;
+      return true;
+    }
+    if (doesCodeMatchBinding(code, kb.standAttack)) {
+      this.performStandAttack();
+      return true;
+    }
+    if (doesCodeMatchBinding(code, kb.standUltimate)) {
+      this.performStandUltimate();
+      return true;
+    }
+    if (doesCodeMatchBinding(code, kb.fruit)) {
+      this.performFruitSkill();
+      return true;
+    }
+    if (doesCodeMatchBinding(code, kb.interact)) {
+      this.performInteract();
+      return true;
+    }
+    if (doesCodeMatchBinding(code, kb.potion)) {
+      this.useHealthPotion();
+      return true;
+    }
+    return false;
+  }
+
   private setupInputs(): void {
     const onKeyDown = (e: KeyboardEvent) => {
       if (this.isSimulationPaused) return;
@@ -1194,30 +1289,13 @@ export class EldoriaScene extends Phaser.Scene {
       this.keysPressed.add(code);
 
       if (!wasDown) {
-        if (code === 'KeyJ') this.performAttack();
-        else if (code === 'KeyX') this.performHeavyAttack();
-        else if (code === 'Space') this.performDodge();
-        else if (code === 'KeyK') this.performRoll();
-        else if (code === 'KeyZ') this.performJump();
-        else if (code === 'Digit1') this.performWeaponSpecial();
-        else if (code === 'Digit2') this.performFruitSpecial();
-        else if (code === 'Digit3') this.performClassActiveSkill(0);
-        else if (code === 'Digit4') this.performClassActiveSkill(1);
-        else if (code === 'Digit5') this.performClassActiveSkill(2);
-        else if (code === 'KeyQ') {
-          this.standKeyDownAtMs = performance.now();
-          this.standKeyHoldTriggered = false;
-        } else if (code === 'KeyR') this.performStandAttack();
-        else if (code === 'KeyT') this.performStandUltimate();
-        else if (code === 'KeyE') this.performFruitSkill();
-        else if (code === 'KeyF') this.performInteract();
-        else if (code === 'KeyH') this.useHealthPotion();
+        this.triggerBoundAction(code);
       }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
       this.keysPressed.delete(e.code);
-      if (e.code === 'KeyQ') {
+      if (doesCodeMatchBinding(e.code, this.keybinds.stand)) {
         const heldMs = this.standKeyDownAtMs > 0 ? performance.now() - this.standKeyDownAtMs : 0;
         if (!this.standKeyHoldTriggered && !this.isSimulationPaused) {
           if (heldMs >= STAND_HOLD_THRESHOLD_MS) {
@@ -1231,6 +1309,18 @@ export class EldoriaScene extends Phaser.Scene {
       }
     };
 
+    const onPointerMoveWin = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
+      this.lastPointerClient = { x: e.clientX, y: e.clientY };
+      this.lastPointerUsedForAim = true;
+    };
+
+    const onContextMenu = (e: MouseEvent) => {
+      if (this.isSimulationPaused) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'CANVAS') e.preventDefault();
+    };
+
     const onBlur = () => {
       this.keysPressed.clear();
       this.standKeyDownAtMs = 0;
@@ -1241,13 +1331,28 @@ export class EldoriaScene extends Phaser.Scene {
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('pointermove', onPointerMoveWin, { passive: true });
+    window.addEventListener('contextmenu', onContextMenu);
     window.addEventListener('blur', onBlur);
 
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       if (this.isSimulationPaused) return;
       this.ensureBgmStarted();
-      // no toque, arrastar a tela gira a câmera; os golpes usam os botões
-      if (pointer.leftButtonDown() && !pointer.wasTouch) this.performAttack();
+      if (pointer.wasTouch) return;
+      const ev = pointer.event as MouseEvent | undefined;
+      if (ev && typeof ev.clientX === 'number' && typeof ev.clientY === 'number') {
+        this.lastPointerClient = { x: ev.clientX, y: ev.clientY };
+        this.lastPointerUsedForAim = true;
+      }
+      const btnCode =
+        ev && typeof ev.button === 'number'
+          ? `Mouse${ev.button}`
+          : pointer.rightButtonDown()
+            ? 'Mouse2'
+            : 'Mouse0';
+      if (!this.triggerBoundAction(btnCode) && btnCode === 'Mouse0') {
+        this.performAttack();
+      }
     });
 
     this.input.on('wheel', (_pointer: Phaser.Input.Pointer, _objs: unknown, _dx: number, dy: number) => {
@@ -1259,6 +1364,8 @@ export class EldoriaScene extends Phaser.Scene {
       soundEngine.stopBgm();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('pointermove', onPointerMoveWin);
+      window.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('blur', onBlur);
     });
   }
@@ -1598,10 +1705,10 @@ export class EldoriaScene extends Phaser.Scene {
     // Dynamic 2.5D/3D look-ahead + subtle horizontal parallax sway
     let moveX = this.virtualMove.x;
     let moveY = this.virtualMove.y;
-    if (this.keysPressed.has('KeyA') || this.keysPressed.has('ArrowLeft')) moveX -= 1;
-    if (this.keysPressed.has('KeyD') || this.keysPressed.has('ArrowRight')) moveX += 1;
-    if (this.keysPressed.has('KeyW') || this.keysPressed.has('ArrowUp')) moveY -= 1;
-    if (this.keysPressed.has('KeyS') || this.keysPressed.has('ArrowDown')) moveY += 1;
+    if (this.isActionHeld('moveLeft') || this.keysPressed.has('ArrowLeft')) moveX -= 1;
+    if (this.isActionHeld('moveRight') || this.keysPressed.has('ArrowRight')) moveX += 1;
+    if (this.isActionHeld('moveUp') || this.keysPressed.has('ArrowUp')) moveY -= 1;
+    if (this.isActionHeld('moveDown') || this.keysPressed.has('ArrowDown')) moveY += 1;
     const moveLen = Math.hypot(moveX, moveY);
     const normX = moveLen > 0.08 ? moveX / Math.max(1, moveLen) : 0;
     const normY = moveLen > 0.08 ? moveY / Math.max(1, moveLen) : 0;
@@ -1924,7 +2031,7 @@ export class EldoriaScene extends Phaser.Scene {
     this.standCooldown = Math.max(0, this.standCooldown - dt);
     this.standAttackCooldown = Math.max(0, this.standAttackCooldown - dt);
     this.standUltimateCooldown = Math.max(0, this.standUltimateCooldown - dt);
-    if (this.keysPressed.has('KeyQ') && !this.standKeyHoldTriggered && this.standKeyDownAtMs > 0) {
+    if (this.isActionHeld('stand') && !this.standKeyHoldTriggered && this.standKeyDownAtMs > 0) {
       if (performance.now() - this.standKeyDownAtMs >= STAND_HOLD_THRESHOLD_MS) {
         this.standKeyHoldTriggered = true;
         this.activateStandTransformation();
@@ -2011,10 +2118,10 @@ export class EldoriaScene extends Phaser.Scene {
     let ix = this.virtualMove.x;
     let iy = this.virtualMove.y;
 
-    if (this.keysPressed.has('KeyA') || this.keysPressed.has('ArrowLeft')) ix -= 1;
-    if (this.keysPressed.has('KeyD') || this.keysPressed.has('ArrowRight')) ix += 1;
-    if (this.keysPressed.has('KeyW') || this.keysPressed.has('ArrowUp')) iy -= 1;
-    if (this.keysPressed.has('KeyS') || this.keysPressed.has('ArrowDown')) iy += 1;
+    if (this.isActionHeld('moveLeft') || this.keysPressed.has('ArrowLeft')) ix -= 1;
+    if (this.isActionHeld('moveRight') || this.keysPressed.has('ArrowRight')) ix += 1;
+    if (this.isActionHeld('moveUp') || this.keysPressed.has('ArrowUp')) iy -= 1;
+    if (this.isActionHeld('moveDown') || this.keysPressed.has('ArrowDown')) iy += 1;
 
     const rawMag = Math.hypot(ix, iy);
     const localX = rawMag > 0.08 ? ix / Math.max(1, rawMag) : 0;
@@ -2051,7 +2158,7 @@ export class EldoriaScene extends Phaser.Scene {
       const activeCat = this.progress.transmogCategory ?? activeWpn.category;
       const wpnMoveBehavior = getWeaponDesignSpec(activeWpn.id, activeCat).behavior;
 
-      const sprinting = this.keysPressed.has('ShiftLeft') || this.keysPressed.has('ShiftRight');
+      const sprinting = this.isActionHeld('sprint');
       const standSpeedMult = this.standTransformedTimer > 0 ? 1.26 : 1.0;
       const spd = this.stats.moveSpeed * wpnMoveBehavior.walkMoveMult * standSpeedMult * (sprinting ? 1.28 : 1.0);
       this.moveEntityWithCollision(this.player, this.smoothMoveVec.x * spd * dt, this.smoothMoveVec.y * spd * dt, 10);
@@ -2162,10 +2269,10 @@ export class EldoriaScene extends Phaser.Scene {
   private getMoveDirectionOrFacing(): { x: number; y: number } {
     let dx = this.virtualMove.x;
     let dy = this.virtualMove.y;
-    if (this.keysPressed.has('KeyA') || this.keysPressed.has('ArrowLeft')) dx -= 1;
-    if (this.keysPressed.has('KeyD') || this.keysPressed.has('ArrowRight')) dx += 1;
-    if (this.keysPressed.has('KeyW') || this.keysPressed.has('ArrowUp')) dy -= 1;
-    if (this.keysPressed.has('KeyS') || this.keysPressed.has('ArrowDown')) dy += 1;
+    if (this.isActionHeld('moveLeft') || this.keysPressed.has('ArrowLeft')) dx -= 1;
+    if (this.isActionHeld('moveRight') || this.keysPressed.has('ArrowRight')) dx += 1;
+    if (this.isActionHeld('moveUp') || this.keysPressed.has('ArrowUp')) dy -= 1;
+    if (this.isActionHeld('moveDown') || this.keysPressed.has('ArrowDown')) dy += 1;
     const len = Math.hypot(dx, dy);
     if (len <= 0.1) return { ...this.facingVec };
     const lx = dx / len;
@@ -2178,25 +2285,42 @@ export class EldoriaScene extends Phaser.Scene {
     };
   }
 
-  /** Vira o herói para onde a câmera olha, ajustando para o inimigo próximo à frente. */
+  /** Mira exatamente para o ponto do mundo sob o cursor do mouse (3ª pessoa) ou para a retícula da câmera (1ª pessoa). */
   private aimWithCamera(): void {
     let x = Math.sin(this.firstPersonYawRad);
     let y = Math.cos(this.firstPersonYawRad);
+
     if (this.cameraMode === 'third_person') {
-      let best = 150;
-      let aim: { x: number; y: number } | null = null;
-      for (const e of this.enemies) {
-        if (!e.sprite.active || e.hp <= 0) continue;
-        const dx = e.sprite.x - this.player.x;
-        const dy = e.sprite.y - this.player.y;
-        const d = Math.hypot(dx, dy);
-        if (d > 1 && d < best && (dx * x + dy * y) / d > 0.45) {
-          best = d;
-          aim = { x: dx / d, y: dy / d };
+      let aimedByMouse = false;
+      if (this.lastPointerUsedForAim && this.lastPointerClient && this.bridge.onScreenToWorldPx) {
+        const target = this.bridge.onScreenToWorldPx(this.lastPointerClient.x, this.lastPointerClient.y);
+        if (target) {
+          const vec = computeWorldAimVector(this.player.x, this.player.y, target.x, target.y, x, y);
+          if (vec.valid) {
+            x = vec.x;
+            y = vec.y;
+            aimedByMouse = true;
+          }
         }
       }
-      if (aim) ({ x, y } = aim);
+
+      if (!aimedByMouse) {
+        let best = 150;
+        let aim: { x: number; y: number } | null = null;
+        for (const e of this.enemies) {
+          if (!e.sprite.active || e.hp <= 0) continue;
+          const dx = e.sprite.x - this.player.x;
+          const dy = e.sprite.y - this.player.y;
+          const d = Math.hypot(dx, dy);
+          if (d > 1 && d < best && (dx * x + dy * y) / d > 0.45) {
+            best = d;
+            aim = { x: dx / d, y: dy / d };
+          }
+        }
+        if (aim) ({ x, y } = aim);
+      }
     }
+
     this.facingVec = { x, y };
     this.updateFacingFromVec(x, y);
     this.aimHoldUntilMs = this.time.now + 380;
@@ -4945,13 +5069,27 @@ export class EldoriaScene extends Phaser.Scene {
     let vz = 0;
     const z = isArrow ? 22 : 18;
     if (isArrow) {
-      const liveTargets = this.enemies
-        .filter((e) => e.state !== 'dead')
-        .map((e) => ({ x: e.sprite.x, y: e.sprite.y, hp: e.hp }));
-      const aim = aimProjectileAtNearestEnemy(this.player.x, this.player.y, vxDir, vyDir, liveTargets, 460, 0.2);
-      aimVx = aim.dirX;
-      aimVy = aim.dirY;
-      vz = computeArrowBallisticVz(aim.targetDistance, speed, 420);
+      let targetDist = 260;
+      if (this.cameraMode === 'third_person' && this.lastPointerUsedForAim && this.lastPointerClient && this.bridge.onScreenToWorldPx) {
+        const tgt = this.bridge.onScreenToWorldPx(this.lastPointerClient.x, this.lastPointerClient.y);
+        if (tgt) {
+          const vec = computeWorldAimVector(this.player.x, this.player.y, tgt.x, tgt.y, vxDir, vyDir);
+          if (vec.valid) {
+            aimVx = vec.x;
+            aimVy = vec.y;
+            targetDist = Math.min(480, Math.max(80, vec.distance));
+          }
+        }
+      } else {
+        const liveTargets = this.enemies
+          .filter((e) => e.state !== 'dead')
+          .map((e) => ({ x: e.sprite.x, y: e.sprite.y, hp: e.hp }));
+        const aim = aimProjectileAtNearestEnemy(this.player.x, this.player.y, vxDir, vyDir, liveTargets, 460, 0.2);
+        aimVx = aim.dirX;
+        aimVy = aim.dirY;
+        targetDist = aim.targetDistance;
+      }
+      vz = computeArrowBallisticVz(targetDist, speed, 420);
     }
 
     const spr = this.add.sprite(this.player.x, this.player.y - 6, tex).setScale(0.6).setTint(color).setDepth(9900);
@@ -5619,6 +5757,7 @@ export class EldoriaScene extends Phaser.Scene {
         }
       }
     }
+    soundEngine.syncWeatherAmbient(indoors ? 'Limpo' : this.currentWeather);
 
     const overlay = computeAtmosphereOverlay(
       this.dayCycleProgress,

@@ -1,4 +1,12 @@
 import { GameSettings, SaveGameData, StandData, WeaponCategory } from '../types/game';
+import {
+  DEFAULT_AUDIO_MIX,
+  DEFAULT_KEYBINDS,
+  DEFAULT_MOUSE_SENSITIVITY,
+  clampMouseSensitivity,
+  normalizeAudioMix,
+  normalizeKeybinds,
+} from './controlsConfig';
 import { ARMOR_CATALOG, INITIAL_STANDS, WEAPON_CATALOG, WEAPON_CATEGORIES } from './items';
 
 const SAVE_KEY = 'anime_legends_eldoria_save_v1';
@@ -11,11 +19,19 @@ export const DEFAULT_SETTINGS: GameSettings = {
   cameraShake: true,
   showDamageNumbers: true,
   cameraMode: 'third_person',
+  mouseSensitivity: DEFAULT_MOUSE_SENSITIVITY,
+  keybinds: { ...DEFAULT_KEYBINDS },
+  audioMix: { ...DEFAULT_AUDIO_MIX },
+  hudBottomCollapsed: false,
 };
 
 export function normalizeSaveData(parsed: SaveGameData): SaveGameData {
   if (!parsed.settings) {
-    parsed.settings = { ...DEFAULT_SETTINGS };
+    parsed.settings = {
+      ...DEFAULT_SETTINGS,
+      keybinds: { ...DEFAULT_KEYBINDS },
+      audioMix: { ...DEFAULT_AUDIO_MIX },
+    };
   } else {
     if (parsed.settings.cameraMode !== 'first_person') {
       parsed.settings.cameraMode = 'third_person';
@@ -26,6 +42,10 @@ export function normalizeSaveData(parsed: SaveGameData): SaveGameData {
     if (!parsed.settings.graphicsQuality) {
       parsed.settings.graphicsQuality = 'auto';
     }
+    parsed.settings.mouseSensitivity = clampMouseSensitivity(parsed.settings.mouseSensitivity);
+    parsed.settings.keybinds = normalizeKeybinds(parsed.settings.keybinds);
+    parsed.settings.audioMix = normalizeAudioMix(parsed.settings.audioMix);
+    parsed.settings.hudBottomCollapsed = Boolean(parsed.settings.hudBottomCollapsed);
   }
   const prog = parsed.progress;
   if (prog.attributes && typeof prog.attributes.luck !== 'number') {

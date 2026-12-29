@@ -1,4 +1,5 @@
-import { StandArchetypeId, WeaponCategory } from '../../types/game';
+import { DEFAULT_AUDIO_MIX, normalizeAudioMix } from '../../data/controlsConfig';
+import { AudioMixSettings, StandArchetypeId, WeaponCategory } from '../../types/game';
 import { TimingGrade } from '../combat/ComboSystem';
 import { getWeaponDesignSpec, WeaponSoundSignature } from '../weapons/WeaponDesignSystem';
 
@@ -156,17 +157,23 @@ interface BgmChannel {
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private masterGain: GainNode | null = null;
   private bgmMasterBus: GainNode | null = null;
   private bgmChannels: [BgmChannel, BgmChannel] | null = null;
   private activeChannelIdx: 0 | 1 = 0;
   private sfxBus: GainNode | null = null;
+  private ambientBus: GainNode | null = null;
+  private ambientFilter: BiquadFilterNode | null = null;
+  private ambientSource: AudioBufferSourceNode | null = null;
+  private ambientWeatherRain = 0;
   private bgmTimer: number | null = null;
   private bgmTheme: BgmThemeId = 'field';
   private bgmDesired = false;
   public muted = false;
+  private mix: AudioMixSettings = { ...DEFAULT_AUDIO_MIX };
 
   private ensureContext(): AudioContext | null {
-    if (this.muted) return null;
+    if (this.muted || this.mix.master <= 0.001) return null;
     if (!this.ctx && typeof window !== 'undefined') {
       const AudioCtx =
         window.AudioContext ||
@@ -177,15 +184,25 @@ class SoundEngine {
     }
     if (!this.ctx) return null;
 
+    if (!this.masterGain) {
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.muted ? 0 : this.mix.master;
+      this.masterGain.connect(this.ctx.destination);
+    }
     if (!this.sfxBus) {
       this.sfxBus = this.ctx.createGain();
-      this.sfxBus.gain.value = 0.92;
-      this.sfxBus.connect(this.ctx.destination);
+      this.sfxBus.gain.value = this.mix.sfx * 0.96;
+      this.sfxBus.connect(this.masterGain);
     }
     if (!this.bgmMasterBus) {
       this.bgmMasterBus = this.ctx.createGain();
-      this.bgmMasterBus.gain.value = this.muted ? 0 : 0.24;
-      this.bgmMasterBus.connect(this.ctx.destination);
+      this.bgmMasterBus.gain.value = this.muted ? 0 : this.mix.music * 0.44;
+      this.bgmMasterBus.connect(this.masterGain);
+    }
+    if (!this.ambientBus) {
+      this.ambientBus = this.ctx.createGain();
+      this.ambientBus.gain.value = this.muted ? 0 : this.computeAmbientGain();
+      this.ambientBus.connect(this.masterGain);
     }
     if (!this.bgmChannels) {
       const g0 = this.ctx.createGain();
@@ -229,6 +246,20 @@ class SoundEngine {
       }
       this.noiseBuffer = buf;
     }
+    if (!this.ambientSource && this.noiseBuffer && this.ambientBus) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      src.loop = true;
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.value = this.ambientWeatherRain > 0.3 ? 1350 : 420;
+      filt.Q.value = this.ambientWeatherRain > 0.3 ? 0.55 : 0.95;
+      src.connect(filt);
+      filt.connect(this.ambientBus);
+      src.start();
+      this.ambientSource = src;
+      this.ambientFilter = filt;
+    }
 
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -236,11 +267,58 @@ class SoundEngine {
     return this.ctx;
   }
 
+  private computeAmbientGain(): number {
+    const weatherMult = 0.35 + this.ambientWeatherRain * 0.65;
+    return this.mix.ambient * 0.16 * weatherMult;
+  }
+
+  public syncAudioMix(mix?: Partial<AudioMixSettings>): void {
+    this.mix = normalizeAudioMix(mix);
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.mix.master, now, 0.05);
+    }
+    if (this.sfxBus) {
+      this.sfxBus.gain.setTargetAtTime(this.mix.sfx * 0.96, now, 0.05);
+    }
+    if (this.bgmMasterBus) {
+      this.bgmMasterBus.gain.setTargetAtTime(this.muted ? 0 : this.mix.music * 0.44, now, 0.08);
+    }
+    if (this.ambientBus) {
+      this.ambientBus.gain.setTargetAtTime(this.muted ? 0 : this.computeAmbientGain(), now, 0.12);
+    }
+  }
+
+  public syncWeatherAmbient(weather: string): void {
+    const lower = weather.toLowerCase();
+    const targetRain = lower.includes('tempestade') ? 1.0 : lower.includes('chuva') ? 0.78 : lower.includes('brisa') ? 0.32 : 0.08;
+    if (Math.abs(targetRain - this.ambientWeatherRain) < 0.01) return;
+    this.ambientWeatherRain = targetRain;
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (this.ambientFilter) {
+      this.ambientFilter.frequency.setTargetAtTime(targetRain > 0.3 ? 1380 : 410, now, 0.45);
+      this.ambientFilter.Q.setTargetAtTime(targetRain > 0.3 ? 0.52 : 0.95, now, 0.45);
+    }
+    if (this.ambientBus) {
+      this.ambientBus.gain.setTargetAtTime(this.muted ? 0 : this.computeAmbientGain(), now, 0.35);
+    }
+  }
+
   public syncMute(isMuted: boolean): void {
     this.muted = isMuted;
-    if (this.bgmMasterBus && this.ctx) {
+    if (this.ctx) {
       const now = this.ctx.currentTime;
-      this.bgmMasterBus.gain.setTargetAtTime(isMuted ? 0 : 0.24, now, 0.08);
+      if (this.masterGain) {
+        this.masterGain.gain.setTargetAtTime(isMuted ? 0 : this.mix.master, now, 0.06);
+      }
+      if (this.bgmMasterBus) {
+        this.bgmMasterBus.gain.setTargetAtTime(isMuted ? 0 : this.mix.music * 0.44, now, 0.08);
+      }
+      if (this.ambientBus) {
+        this.ambientBus.gain.setTargetAtTime(isMuted ? 0 : this.computeAmbientGain(), now, 0.12);
+      }
     }
     if (isMuted) {
       this.stopBgm();
@@ -1016,7 +1094,7 @@ class SoundEngine {
         if (preferred) utter.voice = preferred;
         utter.pitch = 0.96;
         utter.rate = 0.96;
-        utter.volume = 0.34;
+        utter.volume = Math.max(0, Math.min(1, 0.38 * this.mix.master * this.mix.voice));
         window.speechSynthesis.speak(utter);
       } catch {
         // Fallback gracefully if speechSynthesis is unavailable
@@ -1068,7 +1146,7 @@ class SoundEngine {
             ? 0.92
             : 1.02;
       utter.rate = /eron/i.test(speaker) ? 0.94 : 1.01;
-      utter.volume = 0.56;
+      utter.volume = Math.max(0, Math.min(1, 0.62 * this.mix.master * this.mix.voice));
       window.speechSynthesis.speak(utter);
     } catch {
       // Fallback gracefully if speechSynthesis is blocked

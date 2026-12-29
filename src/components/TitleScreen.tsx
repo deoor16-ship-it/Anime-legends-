@@ -1,6 +1,12 @@
 import React, { useEffect } from 'react';
+import { Coins, Flame, ScrollText, Settings, User } from 'lucide-react';
+import eldoriaMenuBg from '../assets/images/eldoria_menu_clean_1798545837455.jpg';
 import { SaveGameData } from '../types/game';
-import { Title3DBackdrop } from './Title3DBackdrop';
+import {
+  EldoriaButton,
+  EldoriaControlsBar,
+  EldoriaTitleLogo,
+} from './MenuThemePrimitives';
 
 interface TitleScreenProps {
   existingSave: SaveGameData | null;
@@ -20,6 +26,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Enter' || e.key === ' ') {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'BUTTON' || tag === 'INPUT' || tag === 'SELECT') return;
         e.preventDefault();
         if (existingSave) {
           onContinue();
@@ -33,138 +41,117 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   }, [existingSave, onContinue, onStartNew]);
 
   return (
-    <div className="fixed inset-0 z-30 flex flex-col justify-between overflow-hidden bg-[#0b0f17]">
-      {/* Key-Art Backdrop */}
+    <div className="fixed inset-0 z-30 flex flex-col justify-between overflow-hidden bg-[#080d16]">
+      {/* Clean text-free Eldoria key-art backdrop based on user's chosen art direction */}
       <img
-        src="/src/assets/images/title_bg_1794792057702.jpg"
-        alt="Deoor observando a Floresta de Eldoria e suas ruínas antigas"
+        src={eldoriaMenuBg}
+        alt="Deoor em um penhasco observando as ruínas cristalinas de Eldoria sob o portal da Ruptura"
         referrerPolicy="no-referrer"
-        className="absolute inset-0 h-full w-full object-cover object-center"
+        className="absolute inset-0 h-full w-full object-cover object-center select-none"
       />
-      {/* 3D Floating Crystal & Twin Blades Backdrop */}
-      <Title3DBackdrop />
-      {/* Left-third contrast scrim for typography legibility over negative space */}
+
+      {/* Atmospheric left-third contrast scrim keeping hero, Stand & Rift bright */}
       <div
         aria-hidden="true"
-        className="absolute inset-0 z-[5]"
+        className="absolute inset-0 z-[5] bg-[#060b14]/52 sm:bg-transparent"
         style={{
-          background:
-            'linear-gradient(95deg, rgba(8,11,19,0.92) 0%, rgba(8,11,19,0.74) 38%, rgba(8,11,19,0.18) 72%, rgba(8,11,19,0.35) 100%)',
+          backgroundImage:
+            'linear-gradient(94deg, rgba(7,12,22,0.88) 0%, rgba(7,12,22,0.68) 32%, rgba(7,12,22,0.12) 60%, rgba(7,12,22,0.18) 100%)',
         }}
       />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-[6] h-28 bg-gradient-to-t from-[#060b14]/85 via-[#060b14]/35 to-transparent"
+      />
 
-      {/* Main Left-Third Focal Lockup & Actions */}
-      <main className="relative z-20 flex flex-1 items-center px-6 sm:px-14 lg:px-20">
-        <div className="max-w-lg w-full">
-          {/* Custom Inline SVG Emblem Lockup */}
-          <div className="mb-8">
-            <svg
-              viewBox="0 0 460 118"
-              className="w-full max-w-[420px] drop-shadow-[0_6px_18px_rgba(0,0,0,0.85)]"
-              role="img"
-              aria-label="ANIME LEGENDS — Crônicas de Eldoria"
-            >
-              {/* Crossed Crimson & Silver Crest */}
-              <path
-                d="M28 18 L48 54 L28 90 L8 54 Z"
-                fill="#111827"
-                stroke="#e2e8f0"
-                strokeWidth="2"
-              />
-              <path d="M28 24 L40 54 L28 84 L16 54 Z" fill="#dc2626" />
-              <path d="M28 12 L28 96" stroke="#f8fafc" strokeWidth="2" />
-              <path d="M12 54 L44 54" stroke="#f8fafc" strokeWidth="1.5" />
+      {/* Left-Third Focal Logo & Actions */}
+      <main className="relative z-20 flex flex-1 items-center px-6 sm:px-12 lg:px-20">
+        <div className="w-full max-w-[440px]">
+          <EldoriaTitleLogo />
 
-              {/* Title Typography */}
-              <text
-                x="66"
-                y="56"
-                fill="#f8fafc"
-                fontFamily="Cinzel, Georgia, serif"
-                fontWeight="800"
-                fontSize="40"
-                letterSpacing="3"
-              >
-                ANIME
-              </text>
-              <text
-                x="66"
-                y="94"
-                fill="#ef4444"
-                fontFamily="Cinzel, Georgia, serif"
-                fontWeight="800"
-                fontSize="36"
-                letterSpacing="5"
-              >
-                LEGENDS
-              </text>
-              <line x1="66" y1="104" x2="340" y2="104" stroke="#cbd5e1" strokeOpacity="0.45" strokeWidth="1.5" />
-            </svg>
-            <p className="mt-2 text-sm sm:text-base text-slate-300 max-w-md leading-relaxed">
-              Explore Eldoria como Deoor, domine armas e maestrias, desperte Stands e enfrente a Ruptura.
-            </p>
-          </div>
+          <p className="mt-5 max-w-[390px] text-sm sm:text-[15px] leading-relaxed text-[#e2ecf5] drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)]">
+            Explore Eldoria como Deoor, domine armas e maestrias, desperte Stands e enfrente a Ruptura.
+          </p>
 
-          {/* Primary & Secondary Menu Actions */}
-          <div className="flex flex-col gap-3 max-w-xs">
+          {/* Primary, Secondary & Utility Actions */}
+          <div className="mt-7 flex flex-col gap-3 w-full max-w-[404px]">
             {existingSave ? (
               <>
-                <button
-                  type="button"
+                <EldoriaButton
+                  variant="ember"
+                  size="lg"
+                  ornateFlares
                   data-start="true"
                   onClick={onContinue}
-                  className="group flex items-center justify-between px-6 py-3.5 rounded-md bg-red-600 hover:bg-red-500 text-white font-semibold tracking-wide transition-colors cursor-pointer whitespace-nowrap shadow-[0_6px_20px_rgba(220,38,38,0.4)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-400"
+                  className="w-full"
                 >
                   <span>Continuar Jornada</span>
-                  <span className="text-xs text-red-100 font-mono-num">
-                    Nv.{existingSave.progress.level} · {existingSave.progress.coins}m
+                  <span className="mt-1 flex items-center justify-center gap-2 font-sans text-[11px] font-medium normal-case tracking-normal text-[#ffe8cc]/92">
+                    <span className="inline-flex items-center gap-1 font-mono-num">
+                      <Flame className="h-3 w-3 shrink-0 text-[#ffcf87]" />
+                      Nv. {existingSave.progress.level}
+                    </span>
+                    <span aria-hidden="true" className="opacity-65">·</span>
+                    <span className="inline-flex items-center gap-1">
+                      <User className="h-3 w-3 shrink-0 text-[#ffe0b8]" />
+                      Deoor
+                    </span>
+                    <span aria-hidden="true" className="opacity-65">·</span>
+                    <span className="inline-flex items-center gap-1 font-mono-num">
+                      <Coins className="h-3 w-3 shrink-0 text-[#ffd27d]" />
+                      {existingSave.progress.coins} G
+                    </span>
                   </span>
-                </button>
-                <button
-                  type="button"
+                </EldoriaButton>
+
+                <EldoriaButton
+                  variant="frost"
+                  size="lg"
                   onClick={onStartNew}
-                  className="px-6 py-3 rounded-md bg-slate-900/90 hover:bg-slate-800 border border-slate-600/70 text-slate-100 font-medium text-left transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-400"
+                  className="w-full"
                 >
-                  Iniciar Nova Jornada
-                </button>
+                  <span>Iniciar Nova Jornada</span>
+                </EldoriaButton>
               </>
             ) : (
-              <button
-                type="button"
+              <EldoriaButton
+                variant="ember"
+                size="lg"
+                ornateFlares
                 data-start="true"
                 onClick={onStartNew}
-                className="px-6 py-4 rounded-md bg-red-600 hover:bg-red-500 text-white font-semibold tracking-wide text-base transition-colors cursor-pointer whitespace-nowrap shadow-[0_8px_24px_rgba(220,38,38,0.45)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-400"
+                className="w-full py-4"
               >
-                Iniciar Jornada
-              </button>
+                <span>Iniciar Jornada</span>
+              </EldoriaButton>
             )}
 
-            <div className="flex items-center gap-3 pt-1">
-              <button
-                type="button"
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <EldoriaButton
+                variant="slate"
+                size="sm"
                 onClick={onOpenSettings}
-                className="flex-1 px-4 py-2.5 rounded-md bg-slate-900/85 hover:bg-slate-800 border border-slate-700/80 text-slate-200 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="px-3 py-2.5 whitespace-nowrap tracking-[0.08em]"
               >
-                Configurações
-              </button>
-              <button
-                type="button"
+                <Settings className="h-3.5 w-3.5 shrink-0 text-[#dceafa]" />
+                <span>Configurações</span>
+              </EldoriaButton>
+              <EldoriaButton
+                variant="slate"
+                size="sm"
                 onClick={onOpenCredits}
-                className="flex-1 px-4 py-2.5 rounded-md bg-slate-900/85 hover:bg-slate-800 border border-slate-700/80 text-slate-200 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="px-3 py-2.5 whitespace-nowrap tracking-[0.08em]"
               >
-                Créditos
-              </button>
+                <ScrollText className="h-3.5 w-3.5 shrink-0 text-[#dceafa]" />
+                <span>Créditos</span>
+              </EldoriaButton>
             </div>
           </div>
         </div>
       </main>
 
-      {/* Single flat borderless bottom control hint line */}
-      <footer className="relative z-20 px-6 sm:px-14 lg:px-20 pb-5">
-        <p className="text-xs text-slate-400 tracking-wide">
-          WASD Mover · J / Clique Atacar · Espaço Esquivar · F Interagir · 1 Especial · Q Stand · E Fruta · I Inventário
-        </p>
-      </footer>
+      {/* Sleek bottom keyboard hints strip */}
+      <EldoriaControlsBar />
     </div>
   );
 };
