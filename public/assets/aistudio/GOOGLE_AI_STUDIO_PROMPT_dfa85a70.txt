@@ -1,0 +1,7 @@
+ANIME LEGENDS — CONTINUATION PROMPT
+
+Read STYLE_GUIDE_AND_HANDOFF.md and inspect all provided files before implementing. Continue the established anime action RPG project (roguelike elements, real-time combat, exploration) without changing the established visual identity.
+
+Deoor is the locked protagonist: white hair, black/red/silver outfit and dual swords. Aim for commercial-quality anime pixel art with strong silhouette, clean pixel clusters, coherent palette, consistent scale, transparent sprite sheets and meaningful animation. No generic circles/squares/cubes, crude placeholders or flat map assets.
+
+Concrete next task: develop Deoor's complete visual asset set and animation specification (directional idle, walk/run, dual-sword combo, dodge, hit, skill, death), create/import assets as actual files, then integrate into the existing prototype and improve the forest/enemy encounter. Inspect and preserve previous code and assets. Do not claim tests or implementations that were not actually verified. Deliver a runnable build and a brief change/test/next-step report.

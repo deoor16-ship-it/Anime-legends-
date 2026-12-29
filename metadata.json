@@ -1,0 +1,6 @@
+{
+  "name": "ANIME LEGENDS",
+  "description": "RPG de ação anime 2.5D em pixel art ambientado em Eldoria. Controle Deoor, domine armas e maestrias, invoque Stands, conquiste Frutas Sobrenaturais e enfrente a Ruptura.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
