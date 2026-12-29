@@ -28,6 +28,8 @@ export interface CameraRig3D {
   fovDeg: number;
 }
 
+/** Escala de personagens e monstros: menores que antes, para o mundo ter proporção real. */
+export const CHAR_SCALE = 0.72;
 export const MIN_CAMERA_ZOOM = 0.85;
 export const MAX_CAMERA_ZOOM = 2.15;
 export const MIN_SHOULDER_PITCH_RAD = -0.95;
@@ -41,11 +43,11 @@ export const CAMERA_MODE_PRESETS: Record<CameraPerspectiveMode, CameraPerspectiv
     label: '3ª Pessoa (ombro)',
     shortLabel: '3ª P.',
     description: 'Câmera por cima do ombro esquerdo, girando livremente em volta do herói.',
-    sideOffsetTiles: 0.72,
-    heightTiles: 1.82,
-    backOffsetTiles: 4.4,
+    sideOffsetTiles: 0.55,
+    heightTiles: 1.38,
+    backOffsetTiles: 3.4,
     fovDeg: 60,
-    targetLiftTiles: 1.82,
+    targetLiftTiles: 1.38,
     defaultZoom: 1.42,
     followOffsetY: 0,
     spriteScaleYBoost: 1.0,
@@ -57,10 +59,10 @@ export const CAMERA_MODE_PRESETS: Record<CameraPerspectiveMode, CameraPerspectiv
     shortLabel: '1ª P.',
     description: 'Visão em primeira pessoa vendo armas nas mãos, pés ao olhar para baixo e Stand ao lado.',
     sideOffsetTiles: 0,
-    heightTiles: 1.44,
+    heightTiles: 1.06,
     backOffsetTiles: 0,
     fovDeg: 78,
-    targetLiftTiles: 1.44,
+    targetLiftTiles: 1.06,
     defaultZoom: 1.42,
     followOffsetY: 0,
     spriteScaleYBoost: 1.0,

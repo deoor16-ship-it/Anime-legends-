@@ -117,7 +117,7 @@ export function calculateDerivedStats(
 
   const defense = Math.round(3 + attributes.vitality * 1.1 + armorDef + skillDef);
 
-  const moveSpeed = Math.round((185 + attributes.agility * 3.5 + armorSpeed) * skillSpeedMult);
+  const moveSpeed = Math.round((185 + attributes.agility * 3.5 + armorSpeed) * skillSpeedMult * 0.62) // passada real para o tamanho do herói;
 
   const luckVal = (attributes.luck ?? 5) + armorLuck;
   const luckBonus = computeLuckLootMultipliers(luckVal);

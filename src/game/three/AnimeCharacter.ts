@@ -403,7 +403,9 @@ export class AnimeCharacter {
     const pos = this.root.getWorldPosition(new THREE.Vector3());
     if (this.lastPos && dt > 0) {
       const v = Math.hypot(pos.x - this.lastPos.x, pos.z - this.lastPos.z) / dt;
-      if (v < 40) this.speed += (v - this.speed) * Math.min(1, dt * 12);
+      // em "metros do personagem": desconta a escala do grupo pai
+      const local = v / (this.root.getWorldScale(new THREE.Vector3()).x / this.root.scale.x || 1);
+      if (local < 40) this.speed += (local - this.speed) * Math.min(1, dt * 12);
     }
     this.lastPos = pos;
     let key = clipFor(anim);

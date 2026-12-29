@@ -20,6 +20,7 @@ import { WeatherKind, computeAtmosphereOverlay, getTimePhase } from '../world/At
 import {
   computeShoulderCameraRig,
   computeFirstPersonCameraRig,
+  CHAR_SCALE,
   intersectRayWithHorizontalPlane,
 } from '../world/CameraPerspective';
 import { computeArrowOrientation3D } from '../combat/ProjectilePhysics';
@@ -748,6 +749,7 @@ export class World3DOverlayController {
     this.comboRingOuter.visible = false;
     this.comboRingInner.visible = false;
     this.playerGroup.add(this.comboRingOuter, this.comboRingInner);
+    this.playerGroup.scale.setScalar(CHAR_SCALE);
     this.scene.add(this.playerGroup);
 
     // Stand Group (Articulated translucent 3D Stand + sacred 3D torus halo)
@@ -3634,7 +3636,7 @@ export class World3DOverlayController {
     // 5. Stand (Articulated 3D Stand + 3D Sacred Halo; becomes solid & full-scale when transformed!)
     if (st.standActive && st.standSprite.visible) {
       this.standGroup.visible = true;
-      this.standGroup.scale.setScalar(st.standTransformScale ?? 1);
+      this.standGroup.scale.setScalar((st.standTransformScale ?? 1) * CHAR_SCALE);
       const sx3d = st.standSprite.x * PX_TO_3D;
       const sz3d = st.standSprite.y * PX_TO_3D;
       const standSurfY = this.getSurfaceHeightAt3D(st, sx3d, sz3d);
@@ -3762,6 +3764,10 @@ export class World3DOverlayController {
             }
             if (pure3D) {
               mesh.visible = false;
+              // o mundo é alto em relação às pessoas: muralhas, prédios e árvores
+              if (FORTRESS_PROPS.has(p.kind)) group.scale.set(1, 1.75, 1);
+              else if (ARCHITECTURAL_PROPS.has(p.kind)) group.scale.set(1.12, 1.5, 1.12);
+              else if (p.sway) group.scale.set(1.15, 1.4, 1.15);
             }
 
             this.overworldGroup.add(group);
@@ -3817,7 +3823,8 @@ export class World3DOverlayController {
         const baseZ = (st.windmillBlades.y + 48) * PX_TO_3D;
         const wSurfY = this.getSurfaceHeightAt3D(st, wx, baseZ);
         this.windmillRotorGroup.visible = true;
-        this.windmillRotorGroup.position.set(wx, wSurfY + 2.18, baseZ + 0.62);
+        this.windmillRotorGroup.position.set(wx, wSurfY + 2.18 * 1.5, baseZ + 0.7);
+        this.windmillRotorGroup.scale.setScalar(1.3);
         this.windmillRotorGroup.rotation.set(
           0,
           Math.max(-0.22, Math.min(0.22, camYawRad * 0.35)),
@@ -3842,6 +3849,7 @@ export class World3DOverlayController {
             : 'eron';
         const rig = buildNpc3DRig(role, this.surfaceBumps.clothBump);
         group.add(rig.root);
+        group.scale.setScalar(CHAR_SCALE);
 
         const shadow = new THREE.Mesh(this.materialBank.shadowDiscGeo, this.materialBank.groundShadowMat);
         shadow.position.y = 0.018;
@@ -3941,6 +3949,7 @@ export class World3DOverlayController {
             ? buildAnimal3DRig(a.kind as AnimalKind3D)
             : buildNpc3DRig(a.kind as NpcRole3D, this.surfaceBumps.clothBump);
         group.add(rig.root);
+        group.scale.setScalar(CHAR_SCALE);
 
         const shadow = new THREE.Mesh(this.materialBank.shadowDiscGeo, this.materialBank.groundShadowMat);
         shadow.position.y = 0.016;
@@ -4012,6 +4021,7 @@ export class World3DOverlayController {
         const group = new THREE.Group();
         const rig = buildMonster3DRig(en.kind as MonsterKind3D, this.surfaceBumps.stoneBump, Boolean(en.isSkullVariant));
         group.add(rig.root);
+        group.scale.setScalar(CHAR_SCALE);
 
         const isBossKind = en.kind === 'boss_guardian' || en.kind === 'dungeon_flame_boss';
         const shadow = new THREE.Mesh(this.materialBank.shadowDiscGeo, this.materialBank.groundShadowMat);

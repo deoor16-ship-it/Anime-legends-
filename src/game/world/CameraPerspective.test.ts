@@ -17,15 +17,15 @@ import {
 test('third person camera sits behind and over the LEFT shoulder', () => {
   // yaw 0 olha para +Z; a esquerda do herói é +X
   const rig = computeShoulderCameraRig(10, 0, 20, 0, -0.2, 1.42);
-  assert.ok(rig.position.x > 10.5, 'camera is left of the hero');
-  assert.ok(rig.position.z < 17, 'camera is behind the hero');
-  assert.ok(rig.position.y > 1.9 && rig.position.y < 3.5, 'just above the shoulder');
+  assert.ok(rig.position.x > 10.4, 'camera is left of the hero');
+  assert.ok(rig.position.z < 17.5, 'camera is behind the hero');
+  assert.ok(rig.position.y > 1.45 && rig.position.y < 3, 'just above the shoulder');
   assert.ok(rig.lookAt.z > 25, 'looks forward');
 });
 
 test('third person camera turns a full circle with yaw', () => {
   const back = computeShoulderCameraRig(10, 0, 20, Math.PI, -0.2, 1.42);
-  assert.ok(back.position.z > 23 && back.position.x < 9.5);
+  assert.ok(back.position.z > 23 && back.position.x < 9.6);
 });
 
 test('zoom and wall pull-in shorten the camera distance', () => {
@@ -47,7 +47,7 @@ test('computeFirstPersonCameraRig positions eye cleanly forward and clamps pitch
   assert.ok(clampFirstPersonPitch(-2) > -1.32 && clampFirstPersonPitch(-2) < -1.1);
   assert.ok(clampFirstPersonPitch(2) < 0.7);
   const rig = computeFirstPersonCameraRig(10, 0.26, 20, Math.PI * 0.5, -0.5);
-  assert.ok(rig.position.y > 1.6 && rig.position.y < 1.9);
+  assert.ok(rig.position.y > 1.2 && rig.position.y < 1.5);
   assert.ok(rig.lookAt.x > rig.position.x + 4, 'yaw=+PI/2 looks East (+X)');
   assert.ok(rig.lookAt.y < rig.position.y - 2, 'negative pitch aims downward to inspect feet & ground');
   assert.ok(rig.fovDeg >= 70);
