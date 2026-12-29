@@ -8,7 +8,7 @@ import { VRM, VRMLoaderPlugin, VRMUtils, type VRMHumanBoneName } from '@pixiv/th
 import type { CharacterAnimState } from './Character3DBuilder';
 import type { OutfitId, WeaponCategory } from '../../types/game';
 import { combatClip, type MoveName } from './CombatPoses';
-import { equipArmor, type Armor } from './ArmorSystem';
+import { equipArmor, type Armor, type Gear } from './ArmorSystem';
 import { isLikelyMobile } from './PerformanceLodSystem';
 
 const CLIPS = {
@@ -246,7 +246,7 @@ export class AnimeCharacter {
   private combat = new Map<string, THREE.AnimationAction>();
   private restBones = new Map<VRMHumanBoneName, THREE.Matrix4>();
   private armor: Armor | null = null;
-  private outfit: OutfitId | null = null;
+  private outfit: string | null = null;
   private held: Array<{ side: 'left' | 'right'; open: boolean }> = [];
   private stride = new Map<ClipKey, number>();
   private lastPos: THREE.Vector3 | null = null;
@@ -459,11 +459,12 @@ export class AnimeCharacter {
   }
 
   /** Troca o conjunto de armadura visível. */
-  async wear(outfit: OutfitId): Promise<void> {
-    if (outfit === this.outfit) return;
-    this.outfit = outfit;
-    const armor = await equipArmor(this.vrm, this.restBones, outfit);
-    if (this.outfit !== outfit) return armor.dispose();
+  async wear(outfit: OutfitId, gear: Gear[] = []): Promise<void> {
+    const key = outfit + gear.map((g) => `|${g.slot}:${g.heavy}:${g.tint}`).join('');
+    if (key === this.outfit) return;
+    this.outfit = key;
+    const armor = await equipArmor(this.vrm, this.restBones, outfit, gear);
+    if (this.outfit !== key) return armor.dispose();
     this.armor?.dispose();
     this.armor = armor;
   }

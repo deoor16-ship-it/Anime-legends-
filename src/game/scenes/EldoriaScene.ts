@@ -27,6 +27,7 @@ import {
 } from '../../data/skills';
 import {
   CameraPerspectiveMode,
+  EquipmentSlot,
   DerivedStats,
   HudSnapshot,
   NpcId,
@@ -1753,6 +1754,11 @@ export class EldoriaScene extends Phaser.Scene {
       playerZ: this.playerZ,
       velX: this.lastNormVelX,
       velY: this.lastNormVelY,
+      playerGear: Object.entries(this.progress.equippedArmor).flatMap(([slot, id]) => {
+        if (slot === 'peitoral') return [];
+        const item = this.progress.armorsOwned.find((a) => a.id === id) ?? ARMOR_CATALOG.find((a) => a.id === id);
+        return item ? [{ slot: slot as EquipmentSlot, heavy: item.armorType === 'Pesada', tint: item.visualTint }] : [];
+      }),
       playerOutfitId: appearance.outfitId,
       playerHasAmulet: appearance.hasAmulet,
       playerHasSpeedBoots: appearance.hasSpeedBoots,

@@ -44,6 +44,7 @@ import {
 } from './Character3DBuilder';
 import { AnimeCharacter } from './AnimeCharacter';
 import { HIT_AT, WeaponFx } from './WeaponFx';
+import type { Gear } from './ArmorSystem';
 import { BladeTrail } from './BladeTrail';
 import { buildHeroWeapon, type HeroWeapon } from './HeroWeapons';
 import { createSpriteLabelTexture, World3DMaterialBank } from './World3DArchitecture';
@@ -237,6 +238,7 @@ export interface World3DSyncState {
   playerZ: number;
   velX: number;
   velY: number;
+  playerGear?: Gear[];
   playerOutfitId: OutfitId;
   playerHasAmulet: boolean;
   playerHasSpeedBoots: boolean;
@@ -4588,7 +4590,7 @@ export class World3DOverlayController {
       });
       hero.style = category;
     }
-    void hero.wear(st.playerOutfitId).catch((e) => console.warn('Armadura indisponível:', e));
+    void hero.wear(st.playerOutfitId, st.playerGear).catch((e) => console.warn('Armadura indisponível:', e));
     hero.root.rotation.y = rig.root.rotation.y;
     hero.root.position.y = st.playerZ * PX_TO_3D;
     hero.update(st.playerAnimName, st.playerActionProgress, dt);
