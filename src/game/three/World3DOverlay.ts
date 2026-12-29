@@ -43,6 +43,7 @@ import {
   setFirstPersonMode,
 } from './Character3DBuilder';
 import { AnimeCharacter } from './AnimeCharacter';
+import { BladeTrail } from './BladeTrail';
 import { createSpriteLabelTexture, World3DMaterialBank } from './World3DArchitecture';
 import {
   afterSoftwareDraw,
@@ -467,6 +468,8 @@ export class World3DOverlayController {
   private animeHero: AnimeCharacter | null = null;
   private animeHeroWeaponKey = '';
   private animeHeroRequested = false;
+  private bladeTrails: Array<{ trail: BladeTrail; blade: THREE.Object3D; tip: number }> = [];
+  private animeNpcs = new Map<THREE.Group, AnimeCharacter | null>();
   private animeHeroWeapons: BuiltWeapon3D[] = [];
   private animeBosses = new Map<string, AnimeCharacter | null>();
   private playerShadow: THREE.Mesh;
@@ -3904,6 +3907,8 @@ export class World3DOverlayController {
         dt,
         nowSec
       );
+      const role = npc.id === 'lyra' || npc.id === 'borin' || npc.id === 'explorer' ? npc.id : 'eron';
+      this.syncAnimeNpc(node, role, npc.isMoving, dt);
 
       node.labelSpr.position.y = node.rig.height3d + 0.22;
       node.qSpr.visible = npc.qMarkVisible;
@@ -3985,6 +3990,7 @@ export class World3DOverlayController {
         dt,
         nowSec
       );
+      if (a.kind !== 'cow' && a.kind !== 'chicken') this.syncAnimeNpc(node, a.kind, a.isMoving, dt);
       node.heldLantern.visible = a.lanternVisible;
       if (a.lanternVisible) {
         node.heldLantern.position.set((a.lanternX - a.sprite.x) * PX_TO_3D, 0.54, 0.14);
@@ -4549,6 +4555,8 @@ export class World3DOverlayController {
     const weaponKey = `${st.equippedWeaponId}_${st.equippedWeaponCategory}_${st.equippedWeaponRarity ?? 'Comum'}`;
     if (weaponKey !== this.animeHeroWeaponKey) {
       this.animeHeroWeaponKey = weaponKey;
+      this.bladeTrails.forEach((b) => b.trail.dispose());
+      this.bladeTrails = [];
       this.animeHeroWeapons.forEach((w) => {
         w.root.parent?.removeFromParent();
         w.dispose();
@@ -4565,6 +4573,12 @@ export class World3DOverlayController {
           st.equippedWeaponRarity ?? 'Comum'
         );
         built.slashArcMesh.visible = false;
+        // ponta da lâmina no espaço da própria arma, antes de prender na mão
+        if (category !== 'Arco' && category !== 'Grimório') {
+          const tip = new THREE.Box3().setFromObject(built.root).max.y;
+          const tint: Record<string, number> = { Comum: 0x9fc4ff, Incomum: 0x45e07a, Rara: 0x3b9dff, 'Épica': 0xb266ff, 'Lendária': 0xffb020, 'Mítica': 0xff3b5c };
+          this.bladeTrails.push({ trail: new BladeTrail(this.scene, tint[st.equippedWeaponRarity ?? 'Comum'] ?? 0x9fc4ff), blade: built.root, tip });
+        }
         const sock = new THREE.Group();
         sock.rotation.x = -Math.PI / 2;
         sock.scale.setScalar(0.55);
@@ -4577,6 +4591,40 @@ export class World3DOverlayController {
     hero.root.rotation.y = rig.root.rotation.y;
     hero.root.position.y = st.playerZ * PX_TO_3D;
     hero.update(st.playerAnimName, st.playerActionProgress, dt);
+    this.playerGroup.updateMatrixWorld(true);
+    const swinging = st.playerAnimName.startsWith('atk');
+    for (const b of this.bladeTrails) {
+      b.trail.update(
+        b.blade.localToWorld(new THREE.Vector3(0, b.tip, 0)),
+        b.blade.localToWorld(new THREE.Vector3(0, b.tip * 0.35, 0)),
+        swinging,
+        dt
+      );
+    }
+  }
+
+  /** NPCs e aldeões: mesmo esquema do herói, um modelo por papel. */
+  private syncAnimeNpc(
+    node: { group: THREE.Group; rig: Character3DRig },
+    role: string,
+    moving: boolean,
+    dt: number
+  ): void {
+    if (!this.animeNpcs.has(node.group)) {
+      this.animeNpcs.set(node.group, null);
+      AnimeCharacter.load(`npc/${role}.glb`, node.rig.height3d * 1.12, ['idle', 'walk'])
+        .then((npc) => {
+          if (this.disposed) return npc.dispose();
+          this.animeNpcs.set(node.group, npc);
+        })
+        .catch((e) => console.warn(`NPC 3D ${role} indisponível:`, e));
+    }
+    const npc = this.animeNpcs.get(node.group);
+    if (!npc) return;
+    if (npc.root.parent !== node.group) node.group.add(npc.root);
+    node.rig.root.visible = false;
+    npc.root.rotation.y = node.rig.root.rotation.y;
+    npc.update(moving ? 'walk' : 'idle', 0, dt);
   }
 
   private syncAnimeBoss(
@@ -4612,6 +4660,8 @@ export class World3DOverlayController {
   public dispose(): void {
     this.disposed = true;
     this.animeHero?.dispose();
+    this.bladeTrails.forEach((b) => b.trail.dispose());
+    this.animeNpcs.forEach((n) => n?.dispose());
     this.animeBosses.forEach((b) => b?.dispose());
     this.animeHeroWeapons.forEach((w) => w.dispose());
     this.disposed = true;

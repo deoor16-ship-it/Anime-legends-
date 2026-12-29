@@ -179,7 +179,7 @@ export class AnimeCharacter {
     }
   }
 
-  static async load(file: string, height: number): Promise<AnimeCharacter> {
+  static async load(file: string, height: number, only?: ClipKey[]): Promise<AnimeCharacter> {
     const gltf = await loadGltf(file, true);
     const vrm = gltf.userData.vrm as VRM;
     VRMUtils.rotateVRM0(vrm);
@@ -189,7 +189,7 @@ export class AnimeCharacter {
     });
     const rest = await loadGltf('anim/KinemIQ_Mannequin.glb');
     const clips = await Promise.all(
-      (Object.keys(CLIPS) as ClipKey[]).map(
+      (only ?? (Object.keys(CLIPS) as ClipKey[])).map(
         async (k) => [k, retarget(await loadGltf(`anim/${CLIPS[k]}.glb`), rest, vrm)] as [ClipKey, THREE.AnimationClip]
       )
     );
@@ -217,7 +217,7 @@ export class AnimeCharacter {
   /** `progress` (0..1) sincroniza golpes e esquivas com o tempo de combate do jogo. */
   update(anim: CharacterAnimState, progress: number, dt: number): void {
     const key = clipFor(anim);
-    const next = this.actions.get(key)!;
+    const next = this.actions.get(key) ?? this.actions.get('idle')!;
     if (key !== this.current) {
       next.reset().play();
       if (this.current) next.crossFadeFrom(this.actions.get(this.current)!, 0.12, false);
