@@ -2486,18 +2486,18 @@ export class World3DOverlayController {
     let skyHex = regProf.skyHex;
     let fogHex = regProf.fogHex;
     let fogDensity = regProf.fogDensity;
-    let sunIntensity = 1.48;
+    let sunIntensity = 1.2;
     let hemiIntensity = 0.44;
     let envIntensity = 0.34;
     let sunColorHex = regProf.sunTintHex;
     let rimColorHex = regProf.rimTintHex;
-    let rimIntensity = 1.24;
+    let rimIntensity = 0.7;
     let hemiSkyHex = regProf.hemiSkyHex;
     let hemiGroundHex = regProf.hemiGroundHex;
     let rayColorHex = regProf.rayColorHex;
     let rayOpacity = regProf.rayOpacity;
     let sunPos: [number, number, number] = [14, 22, 12];
-    let targetExposure = 1.06 * regProf.exposureAdjust;
+    let targetExposure = 0.9 * regProf.exposureAdjust;
 
     if (indoors) {
       skyHex = st.activeLayout?.kind === 'tavern' ? 0x1c0f09 : 0x05070e;
@@ -2642,7 +2642,7 @@ export class World3DOverlayController {
     );
     this.rimLight.target.position.set(this.smoothCamLook.x, 0, this.smoothCamLook.z);
     this.rimLight.color.lerp(this.rimColorTarget, blend);
-    this.rimLight.intensity = rimIntensity;
+    this.rimLight.intensity = Math.min(0.6, rimIntensity);
 
     // Update procedural GLSL atmospheric sky dome (clouds, sun/moon disc, stars & Blood Moon eclipse corona)
     this.skyDome.mesh.visible = !indoors;
@@ -2707,14 +2707,14 @@ export class World3DOverlayController {
     const pz = st.player.y * PX_TO_3D;
     const pLight0 = this.dynamicLights[0];
     if (st.standActive || overlay.playerLanternAlpha > 0.08 || indoors) {
-      pLight0.position.set(px, 1.55 + st.playerZ * PX_TO_3D, pz);
+      pLight0.position.set(px, 2.9 + st.playerZ * PX_TO_3D, pz);
       pLight0.color.setHex(st.standActive ? st.standColor : 0xfbbf24);
-      pLight0.intensity = st.standActive ? 3.2 : indoors ? 2.4 : 3.4;
+      pLight0.intensity = st.standActive ? 0.9 : indoors ? 0.8 : 0.9;
       pLight0.distance = 13;
     } else {
       pLight0.position.set(px, 1.7 + st.playerZ * PX_TO_3D, pz);
       pLight0.color.setHex(0xfde68a);
-      pLight0.intensity = 0.72;
+      pLight0.intensity = 0;
       pLight0.distance = 7.5;
     }
 
@@ -2755,7 +2755,7 @@ export class World3DOverlayController {
       if (cand) {
         pt.position.set(cand.x, 1.45, cand.z);
         pt.color.setHex(cand.color);
-        pt.intensity = indoors ? 2.8 : phase === 'Noite' ? 4.2 : 1.3;
+        pt.intensity = indoors ? 1.8 : phase === 'Noite' ? 2.4 : 0.6;
         pt.distance = 12;
       } else {
         pt.intensity = 0;
@@ -2777,14 +2777,14 @@ export class World3DOverlayController {
         h.sprite.position.set(lx, ly, lz);
         h.sprite.scale.setScalar(size * pulse);
         h.mat.color.setHex(colorHex);
-        h.mat.opacity = (isNightish ? 0.85 : 0.44) * pulse;
+        h.mat.opacity = (isNightish ? 0.42 : 0.16) * pulse;
 
         const surfY = this.getSurfaceHeightAt3D(st, lx, lz);
         h.ring.visible = true;
         h.ring.position.set(lx, surfY + 0.04, lz);
         h.ring.scale.setScalar(size * (isNightish ? 1.38 : 0.82) * pulse);
         h.ringMat.color.setHex(colorHex);
-        h.ringMat.opacity = (isNightish ? 0.66 : 0.24) * pulse;
+        h.ringMat.opacity = (isNightish ? 0.3 : 0.1) * pulse;
       }
       if (!indoors && reflUsed < this.waterReflectPool.length) {
         const tx = Math.floor(lx);
@@ -4528,9 +4528,10 @@ export class World3DOverlayController {
     const rig = this.playerRig!;
     if (!this.animeHeroRequested) {
       this.animeHeroRequested = true;
-      AnimeCharacter.load('deoor.glb', 1.85)
+      AnimeCharacter.load('deoor.glb', 1.92)
         .then((hero) => {
           if (this.disposed) return hero.dispose();
+          hero.brawn();
           this.animeHero = hero;
           this.playerGroup.add(hero.root);
         })
@@ -4548,6 +4549,7 @@ export class World3DOverlayController {
       this.animeHeroWeaponKey = weaponKey;
       this.bladeTrails.forEach((b) => b.trail.dispose());
       this.bladeTrails = [];
+      hero.unequipAll();
       this.animeHeroWeapons.forEach((w) => {
         w.root.parent?.removeFromParent();
         w.dispose();
@@ -4560,12 +4562,7 @@ export class World3DOverlayController {
         const rarity = st.equippedWeaponRarity ?? 'Comum';
         const built = buildHeroWeapon(st.equippedWeaponId, category, rarity, side);
         const shield = category === 'Espada e Escudo' && side === 'left';
-        const sock = new THREE.Group();
-        // arco e grimório ficam em pé; escudo de frente; lâminas apontam para a frente da mão
-        sock.rotation.set(category === 'Arco' || category === 'Grimório' || shield ? 0 : -Math.PI / 2, shield ? Math.PI : 0, 0);
-        sock.scale.setScalar(0.92);
-        sock.add(built.root);
-        hero.hold(sock, side);
+        hero.equip(built.root, category, side);
         if (!shield && category !== 'Arco' && category !== 'Grimório') {
           const tint: Record<string, number> = { Comum: 0x9fc4ff, Incomum: 0x45e07a, Rara: 0x3b9dff, 'Épica': 0xb266ff, 'Lendária': 0xffb020, 'Mítica': 0xff3b5c };
           this.bladeTrails.push({ trail: new BladeTrail(this.scene, tint[rarity] ?? 0x9fc4ff), blade: built.root, tip: built.tip });

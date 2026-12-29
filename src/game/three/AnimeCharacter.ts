@@ -14,6 +14,7 @@ import { isLikelyMobile } from './PerformanceLodSystem';
 const CLIPS = {
   idle: 'Idle_relaxed', walk: 'Walk_forwards', run: 'Run_jog_forwards', attack: 'Sword_slash',
   roll: 'Dodge_roll', jump: 'Jump_in_the_air', hurt: 'Hit_to_the_chest', death: 'Death_fall_backwards',
+  sprint: 'Run_sprint', takeoff: 'Jump_take_off', land: 'Jump_landing',
 } as const;
 type ClipKey = keyof typeof CLIPS;
 
@@ -71,6 +72,9 @@ function lighten(scene: THREE.Object3D): void {
     }
   });
 }
+
+const Y = new THREE.Vector3(0, 1, 0);
+const Z = new THREE.Vector3(0, 0, 1);
 
 const base = () => `${import.meta.env.BASE_URL}models/`;
 const files = new Map<string, Promise<ArrayBuffer>>();
@@ -194,6 +198,12 @@ export class AnimeCharacter {
   private restBones = new Map<VRMHumanBoneName, THREE.Matrix4>();
   private armor: Armor | null = null;
   private outfit: OutfitId | null = null;
+  private held: Array<{ side: 'left' | 'right'; open: boolean }> = [];
+  private stride = new Map<ClipKey, number>();
+  private lastPos: THREE.Vector3 | null = null;
+  private speed = 0;
+  private landTimer = 0;
+  private wasAirborne = false;
 
   private constructor(readonly vrm: VRM, clips: Array<[ClipKey, THREE.AnimationClip]>, height: number) {
     const size = new THREE.Box3().setFromObject(vrm.scene).getSize(new THREE.Vector3());
@@ -216,6 +226,127 @@ export class AnimeCharacter {
         action.clampWhenFinished = true;
       }
       this.actions.set(key, action);
+      if (key === 'walk' || key === 'run' || key === 'sprint') this.stride.set(key, this.strideSpeed(action));
+    }
+  }
+
+  /** Velocidade (unidades/s) em que os pés do ciclo não escorregam no chão. */
+  private strideSpeed(action: THREE.AnimationAction): number {
+    const foot = this.vrm.humanoid.getNormalizedBoneNode('leftFoot')!;
+    const hips = this.vrm.humanoid.getNormalizedBoneNode('hips')!;
+    const a = new THREE.Vector3();
+    const b = new THREE.Vector3();
+    let min = Infinity;
+    let max = -Infinity;
+    action.play();
+    for (let i = 0; i < 24; i++) {
+      action.time = (i / 24) * action.getClip().duration;
+      this.mixer.update(0);
+      this.root.updateMatrixWorld(true);
+      const z = this.vrm.scene.worldToLocal(foot.getWorldPosition(a)).z - this.vrm.scene.worldToLocal(hips.getWorldPosition(b)).z;
+      min = Math.min(min, z);
+      max = Math.max(max, z);
+    }
+    action.stop();
+    return (2 * (max - min) * this.root.scale.x) / action.getClip().duration;
+  }
+
+  /** Coloca a arma dentro da palma (não no pulso) e marca a mão para fechar os dedos. */
+  equip(weapon: THREE.Object3D, category: WeaponCategory, side: 'left' | 'right'): void {
+    const hand = this.vrm.humanoid.getRawBoneNode(`${side}Hand`);
+    if (!hand) return;
+    const middle = this.vrm.humanoid.getRawBoneNode(`${side}MiddleProximal`);
+    const palm = middle ? middle.position.clone().multiplyScalar(0.85) : new THREE.Vector3(side === 'right' ? 0.07 : -0.07, 0, 0);
+    palm.y -= 0.022;
+    const shield = category === 'Espada e Escudo' && side === 'left';
+    const flat = category === 'Grimório';
+    const sock = new THREE.Group();
+    // lâminas e hastes saem pelo lado do polegar; arco e escudo ficam em pé
+    sock.rotation.set(category === 'Arco' || flat || shield ? 0 : -Math.PI / 2, shield ? Math.PI : 0, 0);
+    sock.position.copy(palm);
+    if (flat) sock.position.y -= 0.05;
+    sock.scale.setScalar(0.92 / this.root.scale.x);
+    sock.add(weapon);
+    hand.add(sock);
+    this.held = this.held.filter((h) => h.side !== side).concat({ side, open: flat });
+  }
+
+  unequipAll(): void {
+    this.held = [];
+  }
+
+  /** Dedos em volta do cabo; a animação base deixa a mão aberta. */
+  private closeHands(): void {
+    for (const { side, open } of this.held) {
+      const s = side === 'right' ? -1 : 1;
+      const curl = open ? 0.25 : 1.35;
+      for (const finger of ['Index', 'Middle', 'Ring', 'Little']) {
+        for (const part of ['Proximal', 'Intermediate', 'Distal']) {
+          const bone = this.vrm.humanoid.getNormalizedBoneNode(`${side}${finger}${part}` as VRMHumanBoneName);
+          bone?.quaternion.setFromAxisAngle(Z, s * curl);
+        }
+      }
+      const thumb = this.vrm.humanoid.getNormalizedBoneNode(`${side}ThumbProximal`);
+      thumb?.quaternion.setFromAxisAngle(Y, s * (open ? 0.1 : 0.6));
+    }
+  }
+
+  /** Gira o punho para a arma apontar para a frente nas poses de locomoção. */
+  private alignGrip(): void {
+    for (const { side, open } of this.held) {
+      const lower = this.vrm.humanoid.getNormalizedBoneNode(`${side}LowerArm`);
+      const hand = this.vrm.humanoid.getNormalizedBoneNode(`${side}Hand`);
+      if (!lower || !hand) continue;
+      // tudo no espaço do modelo (ossos normalizados têm repouso identidade)
+      const chain = new THREE.Quaternion();
+      for (let o: THREE.Object3D | null = hand; o && o !== this.vrm.humanoid.normalizedHumanBonesRoot; o = o.parent) chain.premultiply(o.quaternion);
+      const axis = new THREE.Vector3(side === 'right' ? 1 : -1, 0, 0).applyQuaternion(chain);
+      const have = (open ? new THREE.Vector3(0, -1, 0) : new THREE.Vector3(0, 0, -1)).applyQuaternion(chain).projectOnPlane(axis);
+      const want = (open ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0.15, -1)).projectOnPlane(axis);
+      if (have.lengthSq() < 1e-4 || want.lengthSq() < 1e-4) continue;
+      have.normalize();
+      want.normalize();
+      const angle = Math.atan2(new THREE.Vector3().crossVectors(have, want).dot(axis), have.dot(want));
+      // metade no antebraço e metade no punho, para a pele não torcer
+      const local = new THREE.Vector3(side === 'right' ? 1 : -1, 0, 0);
+      lower.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(local, angle / 2));
+      const inHand = axis.clone().applyQuaternion(chain.clone().invert());
+      hand.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(inHand, angle / 2));
+    }
+  }
+
+  /** As animações de origem abrem e arqueiam as pernas; alinha coxa e canela vistas de frente. */
+  private straightenLegs(): void {
+    for (const side of ['left', 'right'] as const) {
+      const thigh = this.vrm.humanoid.getNormalizedBoneNode(`${side}UpperLeg`);
+      const shin = this.vrm.humanoid.getNormalizedBoneNode(`${side}LowerLeg`);
+      const foot = this.vrm.humanoid.getNormalizedBoneNode(`${side}Foot`);
+      if (!thigh || !shin || !foot) continue;
+      const target = side === 'right' ? 0.035 : -0.035;
+      const before = thigh.quaternion.clone().multiply(shin.quaternion);
+      const knee = shin.position.clone().applyQuaternion(thigh.quaternion);
+      thigh.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(Z, target - Math.atan2(knee.x, -knee.y)));
+      const ankle = foot.position.clone().applyQuaternion(shin.quaternion).applyQuaternion(thigh.quaternion);
+      const fix = new THREE.Quaternion().setFromAxisAngle(Z, target - Math.atan2(ankle.x, -ankle.y));
+      const inThigh = thigh.quaternion.clone().invert();
+      shin.quaternion.premultiply(inThigh.clone().multiply(fix).multiply(thigh.quaternion));
+      // o pé continua apontando como antes
+      const after = thigh.quaternion.clone().multiply(shin.quaternion);
+      foot.quaternion.premultiply(after.invert().multiply(before));
+    }
+  }
+
+  /** Porte de guerreiro: tronco, braços e coxas mais largos, sem mudar a altura. */
+  brawn(): void {
+    const bone = (n: VRMHumanBoneName) => this.vrm.humanoid.getRawBoneNode(n);
+    bone('upperChest')?.scale.set(1.13, 1, 1.12);
+    bone('neck')?.scale.set(1 / 1.04, 1, 1 / 1.04);
+    for (const side of ['left', 'right'] as const) {
+      bone(`${side}Shoulder`)?.scale.set(1 / 1.08, 1.04, 1);
+      bone(`${side}UpperArm`)?.scale.set(1, 1.14, 1.14);
+      bone(`${side}Hand`)?.scale.set(1, 1 / 1.1, 1 / 1.1);
+      bone(`${side}UpperLeg`)?.scale.set(1.09, 1, 1.09);
+      bone(`${side}Foot`)?.scale.set(1 / 1.05, 1, 1 / 1.05);
     }
   }
 
@@ -268,7 +399,25 @@ export class AnimeCharacter {
 
   /** `progress` (0..1) sincroniza golpes e esquivas com o tempo de combate do jogo. */
   update(anim: CharacterAnimState, progress: number, dt: number): void {
-    const key = clipFor(anim);
+    // velocidade real no mundo: decide andar/correr e o ritmo dos passos
+    const pos = this.root.getWorldPosition(new THREE.Vector3());
+    if (this.lastPos && dt > 0) {
+      const v = Math.hypot(pos.x - this.lastPos.x, pos.z - this.lastPos.z) / dt;
+      if (v < 40) this.speed += (v - this.speed) * Math.min(1, dt * 12);
+    }
+    this.lastPos = pos;
+    let key = clipFor(anim);
+    const airborne = key === 'jump';
+    if (this.wasAirborne && !airborne) this.landTimer = 0.22;
+    this.wasAirborne = airborne;
+    this.landTimer = Math.max(0, this.landTimer - dt);
+    const locomotion = key === 'idle' || key === 'walk' || key === 'run';
+    if (locomotion) {
+      if (this.speed > 5.4 && this.actions.has('sprint')) key = 'sprint';
+      else if (this.speed > 2.4 && this.actions.has('run')) key = 'run';
+      else if (this.speed > 0.25) key = 'walk';
+      else key = this.landTimer > 0 && this.actions.has('land') ? 'land' : 'idle';
+    }
     const isMove = this.style !== null && (anim.startsWith('atk') || anim === 'cast');
     const next = isMove ? this.combatAction(anim as MoveName) : (this.actions.get(key) ?? this.actions.get('idle')!);
     if (next !== this.current) {
@@ -278,8 +427,15 @@ export class AnimeCharacter {
     }
     const scrubbed = isMove || key === 'attack' || key === 'roll';
     next.paused = scrubbed;
+    const stride = this.stride.get(key);
+    next.timeScale = stride ? THREE.MathUtils.clamp(this.speed / stride, 0.6, 1.9) : 1;
     if (scrubbed) next.time = THREE.MathUtils.clamp(anim === 'windup' ? 0.22 : progress, 0, 0.999) * next.getClip().duration;
     this.mixer.update(dt);
+    if (!isMove && key !== 'roll' && key !== 'death') {
+      this.straightenLegs();
+      if (key !== 'attack') this.alignGrip();
+    }
+    this.closeHands();
     this.vrm.update(dt);
   }
 

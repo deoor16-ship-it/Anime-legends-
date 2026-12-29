@@ -114,9 +114,9 @@ export class PostProcessingPipeline {
       if (profile.bloomEnabled) {
         const bloom = new BloomEffect({
           mipmapBlur: useHalfFloat,
-          luminanceThreshold: 0.92,
+          luminanceThreshold: 1.05,
           luminanceSmoothing: 0.25,
-          intensity: 0.38,
+          intensity: 0.22,
           radius: 0.56,
         });
         this.bloomEffect = bloom;
