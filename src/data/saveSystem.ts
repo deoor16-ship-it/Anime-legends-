@@ -10,15 +10,15 @@ export const DEFAULT_SETTINGS: GameSettings = {
   graphicsQuality: 'auto',
   cameraShake: true,
   showDamageNumbers: true,
-  cameraMode: 'angled_3d',
+  cameraMode: 'third_person',
 };
 
 export function normalizeSaveData(parsed: SaveGameData): SaveGameData {
   if (!parsed.settings) {
     parsed.settings = { ...DEFAULT_SETTINGS };
   } else {
-    if (!parsed.settings.cameraMode) {
-      parsed.settings.cameraMode = 'angled_3d';
+    if (parsed.settings.cameraMode !== 'first_person') {
+      parsed.settings.cameraMode = 'third_person';
     }
     if (!parsed.settings.deviceMode) {
       parsed.settings.deviceMode = 'auto';

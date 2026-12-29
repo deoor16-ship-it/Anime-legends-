@@ -322,8 +322,6 @@ export interface EldoriaSceneBridge {
   onStandSummon?: (standName: string, ultimateName: string, color: number) => void;
   onWorld3DSync?: (state: World3DSyncState) => void;
   onWorld3DSlash?: (x: number, y: number, angle: number, color: number, scale: number) => void;
-  onCameraSway?: (swayYawDeg: number) => void;
-  raycast3DGround?: (clientX: number, clientY: number) => { x: number; y: number } | null;
 }
 
 export class EldoriaScene extends Phaser.Scene {
@@ -377,19 +375,19 @@ export class EldoriaScene extends Phaser.Scene {
 
   private keysPressed = new Set<string>();
   private virtualMove = { x: 0, y: 0 };
-  private facing: DeoorDir8 = 'down';
-  private facingVec = { x: 0, y: 1 };
+  private facing: DeoorDir8 = 'up';
+  private facingVec = { x: 0, y: -1 };
 
   private isSimulationPaused = false;
   private hitstopTimer = 0;
   private cameraTrauma = 0;
-  private cameraMode: CameraPerspectiveMode = 'angled_3d';
-  private targetCameraZoom = CAMERA_MODE_PRESETS.angled_3d.defaultZoom;
-  private currentCameraZoom = CAMERA_MODE_PRESETS.angled_3d.defaultZoom;
+  private cameraMode: CameraPerspectiveMode = 'third_person';
+  /** Mantém o herói virado para a mira logo após um golpe, mesmo andando. */
+  private aimHoldUntilMs = 0;
+  private targetCameraZoom = CAMERA_MODE_PRESETS.third_person.defaultZoom;
+  private currentCameraZoom = CAMERA_MODE_PRESETS.third_person.defaultZoom;
   private smoothLookAheadX = 0;
-  private smoothLookAheadY = CAMERA_MODE_PRESETS.angled_3d.followOffsetY;
-  private smoothSwayYaw = 0;
-  private lastEmittedSwayYaw = 0;
+  private smoothLookAheadY = CAMERA_MODE_PRESETS.third_person.followOffsetY;
   private uprightSprites: Array<{ sprite: Phaser.GameObjects.Sprite; baseScale: number; swaying?: boolean }> = [];
 
   private attackCooldown = 0;
@@ -444,7 +442,7 @@ export class EldoriaScene extends Phaser.Scene {
   private wallImpactCooldown = 0;
   private timeStopTimer = 0;
   private waterSplashCooldown = 0;
-  private firstPersonYawRad = 0;
+  private firstPersonYawRad = Math.PI;
   private firstPersonPitchRad = -0.16;
   private playerHitFlash = 0;
   private lanternGlows: Phaser.GameObjects.Image[] = [];
@@ -515,7 +513,7 @@ export class EldoriaScene extends Phaser.Scene {
     progress: PlayerProgressState,
     bridge: EldoriaSceneBridge,
     spawnPos?: { x: number; y: number },
-    initialCameraMode: CameraPerspectiveMode = 'angled_3d'
+    initialCameraMode: CameraPerspectiveMode = 'third_person'
   ): void {
     this.progress = progress;
     this.bridge = bridge;
@@ -534,13 +532,7 @@ export class EldoriaScene extends Phaser.Scene {
     this.cameraMode = mode;
     const preset = CAMERA_MODE_PRESETS[mode];
     this.targetCameraZoom = preset.defaultZoom;
-    if (mode === 'first_person') {
-      this.firstPersonYawRad = Math.atan2(this.facingVec.x, this.facingVec.y);
-      this.firstPersonPitchRad = -0.16;
-    }
-    if (this.cameras?.main) {
-      this.cameras.main.setVisible(mode === 'top_down');
-    }
+    if (mode === 'first_person') this.firstPersonPitchRad = -0.16;
     this.applyCameraModeToEntities();
   }
 
@@ -1045,13 +1037,13 @@ export class EldoriaScene extends Phaser.Scene {
       this.fireflies.push({ spr, baseX: fx, baseY: fy, phase: i * 0.7 });
     }
 
-    // Camera (2D Phaser visible only in top_down; Three.js HD-2D renders 3D modes cleanly!)
+    // Câmera do Phaser: só acompanha a simulação
     this.cameras.main.setBounds(0, 0, worldW, worldH);
     this.cameras.main.centerOn(startX, startY);
     this.cameras.main.startFollow(this.player, true, 0.14, 0.14);
     this.cameras.main.setZoom(this.currentCameraZoom);
     this.cameras.main.setFollowOffset(0, this.smoothLookAheadY);
-    this.cameras.main.setVisible(this.cameraMode === 'top_down');
+    this.cameras.main.setVisible(false); // o Phaser só simula; quem desenha é o Three.js
 
     this.initAtmosphereSystem();
     this.recomputeStats();
@@ -1253,32 +1245,8 @@ export class EldoriaScene extends Phaser.Scene {
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       if (this.isSimulationPaused) return;
       this.ensureBgmStarted();
-      if (pointer.leftButtonDown()) {
-        if (this.cameraMode === 'first_person') {
-          const fx = Math.sin(this.firstPersonYawRad);
-          const fy = Math.cos(this.firstPersonYawRad);
-          this.facingVec = { x: fx, y: fy };
-          this.updateFacingFromVec(fx, fy);
-          this.performAttack();
-          return;
-        }
-        // Face pointer direction before slashing (use 3D ground raycast when in 3D mode)
-        let worldPt: { x: number; y: number } | null = null;
-        if (this.cameraMode !== 'top_down' && this.bridge?.raycast3DGround && pointer.event) {
-          const ev = pointer.event as MouseEvent;
-          worldPt = this.bridge.raycast3DGround(ev.clientX, ev.clientY);
-        }
-        if (!worldPt) {
-          const wp = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
-          worldPt = { x: wp.x, y: wp.y };
-        }
-        const dx = worldPt.x - this.player.x;
-        const dy = worldPt.y - this.player.y;
-        const len = Math.hypot(dx, dy) || 1;
-        this.facingVec = { x: dx / len, y: dy / len };
-        this.updateFacingFromVec(dx, dy);
-        this.performAttack();
-      }
+      // no toque, arrastar a tela gira a câmera; os golpes usam os botões
+      if (pointer.leftButtonDown() && !pointer.wasTouch) this.performAttack();
     });
 
     this.input.on('wheel', (_pointer: Phaser.Input.Pointer, _objs: unknown, _dx: number, dy: number) => {
@@ -1643,13 +1611,6 @@ export class EldoriaScene extends Phaser.Scene {
     const lookLerp = Math.min(1, rawDt * 4.5);
     this.smoothLookAheadX += (desiredLook.x - this.smoothLookAheadX) * lookLerp;
     this.smoothLookAheadY += (desiredLook.y - this.smoothLookAheadY) * lookLerp;
-
-    const targetSway = this.cameraMode === 'top_down' ? 0 : -normX * 1.65;
-    this.smoothSwayYaw += (targetSway - this.smoothSwayYaw) * Math.min(1, rawDt * 3.8);
-    if (Math.abs(this.smoothSwayYaw - this.lastEmittedSwayYaw) > 0.025) {
-      this.lastEmittedSwayYaw = this.smoothSwayYaw;
-      this.bridge?.onCameraSway?.(this.smoothSwayYaw);
-    }
 
     // Camera Shake trauma decay + 2.5D look-ahead offset
     let shakeX = 0;
@@ -2054,7 +2015,7 @@ export class EldoriaScene extends Phaser.Scene {
     const localY = rawMag > 0.08 ? iy / Math.max(1, rawMag) : 0;
     let targetX = localX;
     let targetY = localY;
-    if (this.cameraMode === 'first_person' && rawMag > 0.08) {
+    if (rawMag > 0.08) {
       const sinY = Math.sin(this.firstPersonYawRad);
       const cosY = Math.cos(this.firstPersonYawRad);
       const strafe = localX;
@@ -2075,7 +2036,7 @@ export class EldoriaScene extends Phaser.Scene {
         const fy = Math.cos(this.firstPersonYawRad);
         this.facingVec = { x: fx, y: fy };
         this.updateFacingFromVec(fx, fy);
-      } else if (rawMag > 0.08) {
+      } else if (rawMag > 0.08 && this.time.now > this.aimHoldUntilMs) {
         this.facingVec = { x: targetX, y: targetY };
         this.updateFacingFromVec(targetX, targetY);
       }
@@ -2203,15 +2164,36 @@ export class EldoriaScene extends Phaser.Scene {
     if (len <= 0.1) return { ...this.facingVec };
     const lx = dx / len;
     const ly = dy / len;
-    if (this.cameraMode === 'first_person') {
-      const sinY = Math.sin(this.firstPersonYawRad);
-      const cosY = Math.cos(this.firstPersonYawRad);
-      return {
-        x: -cosY * lx + sinY * (-ly),
-        y: sinY * lx + cosY * (-ly),
-      };
+    const sinY = Math.sin(this.firstPersonYawRad);
+    const cosY = Math.cos(this.firstPersonYawRad);
+    return {
+      x: -cosY * lx + sinY * (-ly),
+      y: sinY * lx + cosY * (-ly),
+    };
+  }
+
+  /** Vira o herói para onde a câmera olha, ajustando para o inimigo próximo à frente. */
+  private aimWithCamera(): void {
+    let x = Math.sin(this.firstPersonYawRad);
+    let y = Math.cos(this.firstPersonYawRad);
+    if (this.cameraMode === 'third_person') {
+      let best = 150;
+      let aim: { x: number; y: number } | null = null;
+      for (const e of this.enemies) {
+        if (!e.sprite.active || e.hp <= 0) continue;
+        const dx = e.sprite.x - this.player.x;
+        const dy = e.sprite.y - this.player.y;
+        const d = Math.hypot(dx, dy);
+        if (d > 1 && d < best && (dx * x + dy * y) / d > 0.45) {
+          best = d;
+          aim = { x: dx / d, y: dy / d };
+        }
+      }
+      if (aim) ({ x, y } = aim);
     }
-    return { x: lx, y: ly };
+    this.facingVec = { x, y };
+    this.updateFacingFromVec(x, y);
+    this.aimHoldUntilMs = this.time.now + 380;
   }
 
   private performDodge(): void {
@@ -2282,6 +2264,7 @@ export class EldoriaScene extends Phaser.Scene {
   }
 
   private performAttack(): void {
+    this.aimWithCamera();
     if (this.attackCooldown > 0) return;
     if (this.inPrologue) this.prologueSteps.attack = true;
 
@@ -2808,6 +2791,7 @@ export class EldoriaScene extends Phaser.Scene {
   }
 
   private performHeavyAttack(): void {
+    this.aimWithCamera();
     if (this.attackCooldown > 0) return;
     if (this.inPrologue) this.prologueSteps.heavy = true;
     const activeStand = this.progress.stands.find((s) => s.id === this.progress.activeStandId && s.unlocked);
@@ -2903,6 +2887,7 @@ export class EldoriaScene extends Phaser.Scene {
   }
 
   private performWeaponSpecial(): void {
+    this.aimWithCamera();
     const weapon = this.getEquippedWeapon();
     const cat = this.progress.transmogCategory ?? weapon.category;
     const design = getWeaponDesignSpec(weapon.id, cat);
@@ -3135,6 +3120,7 @@ export class EldoriaScene extends Phaser.Scene {
   }
 
   private performClassActiveSkill(slotIndex: 0 | 1 | 2): void {
+    this.aimWithCamera();
     const equipped = getEquippedActiveSkills(this.progress, this.activeSkillCooldowns);
     const slot = equipped[slotIndex];
     if (!slot) {
@@ -3388,6 +3374,7 @@ export class EldoriaScene extends Phaser.Scene {
   }
 
   private performStandSkill(): void {
+    this.aimWithCamera();
     const activeStand = this.progress.stands.find((s) => s.id === this.progress.activeStandId && s.unlocked);
     if (!activeStand) {
       this.showBanner('Nenhum Stand desperto ainda — explore o Altar Antigo ou Cristal da Ruptura!');
@@ -3640,6 +3627,7 @@ export class EldoriaScene extends Phaser.Scene {
   }
 
   private performStandAttack(): void {
+    this.aimWithCamera();
     const activeStand = this.progress.stands.find((s) => s.id === this.progress.activeStandId && s.unlocked);
     if (!activeStand) {
       this.showBanner('Nenhum Stand desperto ainda — toque o Cristal da Ruptura ou Altar!');
@@ -3808,6 +3796,7 @@ export class EldoriaScene extends Phaser.Scene {
   }
 
   private performStandUltimate(): void {
+    this.aimWithCamera();
     const activeStand = this.progress.stands.find((s) => s.id === this.progress.activeStandId && s.unlocked);
     if (!activeStand) {
       this.showBanner('Nenhum Stand desperto ainda — explore Eldoria!');
@@ -3940,6 +3929,7 @@ export class EldoriaScene extends Phaser.Scene {
   }
 
   private performFruitSkill(): void {
+    this.aimWithCamera();
     const activeFruit = this.progress.fruits.find((f) => f.id === this.progress.activeFruitId && f.unlocked);
     if (!activeFruit) {
       this.showBanner('Nenhuma Fruta Sobrenatural obtida. Descubra sua dungeon dedicada!');

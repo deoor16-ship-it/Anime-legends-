@@ -317,7 +317,7 @@ export interface DialogueNode {
   choices: DialogueChoice[];
 }
 
-export type CameraPerspectiveMode = 'angled_3d' | 'front_3d' | 'top_down' | 'first_person';
+export type CameraPerspectiveMode = 'third_person' | 'first_person';
 export type DeviceControlMode = 'auto' | 'pc' | 'mobile';
 export type GraphicsQuality = 'auto' | 'high' | 'medium' | 'low';
 

@@ -30,6 +30,11 @@ export const DEFAULT_LOD_THRESHOLDS: LodThresholds = {
   farMaxDist: 46,
 };
 
+/** Celular ou tablet: tela de toque como ponteiro principal. */
+export function isLikelyMobile(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+}
+
 /**
  * Resolves rendering quality budgets per preset, keeping mobile/low-end hardware smooth
  * while unlocking full N8AO + Bloom + 2048px soft shadows on high-end GPUs.
@@ -37,7 +42,8 @@ export const DEFAULT_LOD_THRESHOLDS: LodThresholds = {
 export function resolveGraphicsQualityProfile(
   quality: GraphicsQuality,
   devicePixelRatio: number,
-  isSoftwareGl: boolean
+  isSoftwareGl: boolean,
+  isMobile = false
 ): GraphicsQualityProfile {
   const safeDpr = Math.max(1, Number.isFinite(devicePixelRatio) ? devicePixelRatio : 1);
 
@@ -54,6 +60,25 @@ export function resolveGraphicsQualityProfile(
       postProcessingEnabled: false,
       floraRatio: quality === 'low' ? 0 : 1.0,
       maxDynamicHalos: quality === 'low' ? 10 : 28,
+      skyDomeEnabled: true,
+      animationSkipFar: true,
+    };
+  }
+
+  // No celular, "auto" prioriza fluidez: sem sombras em tempo real nem pós-processamento
+  if (isMobile && quality === 'auto') {
+    return {
+      dprCap: Math.min(safeDpr, 1.15),
+      shadowsEnabled: false,
+      shadowMapSize: 512,
+      shadowFrustumHalf: 14,
+      n8aoEnabled: false,
+      bloomEnabled: false,
+      smaaEnabled: false,
+      vignetteEnabled: false,
+      postProcessingEnabled: false,
+      floraRatio: 0.3,
+      maxDynamicHalos: 8,
       skyDomeEnabled: true,
       animationSkipFar: true,
     };

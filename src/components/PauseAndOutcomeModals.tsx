@@ -1,3 +1,4 @@
+import { normalizeCameraMode } from '../game/world/CameraPerspective';
 import React from 'react';
 import { CameraPerspectiveMode, GameSettings, GraphicsQuality } from '../types/game';
 
@@ -256,7 +257,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="flex items-center justify-between rounded border border-slate-800 bg-slate-900/70 p-3">
             <span className="text-slate-200">Perspectiva da Câmera</span>
             <select
-              value={settings.cameraMode ?? 'angled_3d'}
+              value={normalizeCameraMode(settings.cameraMode)}
               onChange={(e) =>
                 onUpdate({
                   ...settings,
@@ -265,9 +266,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               }
               className="rounded bg-slate-800 border border-slate-700 px-2 py-1 text-xs text-slate-100"
             >
-              <option value="angled_3d">3D Lateral (Padrão)</option>
-              <option value="front_3d">3D Frontal</option>
-              <option value="top_down">2D Clássica</option>
+              <option value="third_person">3ª Pessoa, ombro esquerdo (Padrão)</option>
               <option value="first_person">1ª Pessoa</option>
             </select>
           </div>

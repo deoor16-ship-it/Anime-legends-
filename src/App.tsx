@@ -34,6 +34,7 @@ import { EldoriaScene } from './game/scenes/EldoriaScene';
 import { World3DOverlayController } from './game/three/World3DOverlay';
 import {
   cycleCameraMode,
+  normalizeCameraMode,
   resolveEffectiveDeviceMode,
   resolveShowTouchControls,
   shouldUseFreeMouseLook,
@@ -91,11 +92,6 @@ export default function App() {
   const world3DRef = useRef<World3DOverlayController | null>(null);
   const phaserGameRef = useRef<Phaser.Game | null>(null);
   const sceneRef = useRef<EldoriaScene | null>(null);
-  const orbitDragRef = useRef<{ active: boolean; lastX: number; lastY: number }>({
-    active: false,
-    lastX: 0,
-    lastY: 0,
-  });
   const fpTouchLookRef = useRef<{ active: boolean; pointerId: number | null; lastX: number; lastY: number }>({
     active: false,
     pointerId: null,
@@ -105,7 +101,7 @@ export default function App() {
   const fpMouseLastRef = useRef<{ x: number | null; y: number | null }>({ x: null, y: null });
   const fpEdgePanDirRef = useRef<number>(0);
 
-  const cameraMode: CameraPerspectiveMode = settings.cameraMode ?? 'angled_3d';
+  const cameraMode: CameraPerspectiveMode = normalizeCameraMode(settings.cameraMode);
   const cameraModeRef = useRef<CameraPerspectiveMode>(cameraMode);
   cameraModeRef.current = cameraMode;
 
@@ -174,17 +170,6 @@ export default function App() {
   // Sync camera perspective mode cleanly with EldoriaScene & Three.js renderer visibility
   useEffect(() => {
     sceneRef.current?.setCameraMode(cameraMode);
-    world3DRef.current?.setModeVisibility(cameraMode);
-    if (cameraMode === 'top_down') {
-      world3DRef.current?.resetOrbitYaw();
-    }
-    if (cameraMode !== 'first_person' && document.pointerLockElement) {
-      try {
-        document.exitPointerLock?.();
-      } catch {
-        // Ignore browser pointer lock exit restrictions
-      }
-    }
     const raf = requestAnimationFrame(() => syncStageSizes());
     return () => cancelAnimationFrame(raf);
   }, [cameraMode, syncStageSizes]);
@@ -218,6 +203,13 @@ export default function App() {
         if (mx !== 0 || my !== 0) {
           sceneRef.current?.adjustFirstPersonLook(-mx * 0.0048, -my * 0.0044);
         }
+        return;
+      }
+
+      // em 3ª pessoa o mouse solto não gira a câmera (senão não dá para clicar na interface)
+      if (cameraModeRef.current === 'third_person' && !e.buttons) {
+        fpEdgePanDirRef.current = 0;
+        fpMouseLastRef.current = { x: null, y: null };
         return;
       }
 
@@ -347,8 +339,6 @@ export default function App() {
             onWorld3DSlash: (x, y, angle, color, scale) => {
               world3DRef.current?.spawnSlashPulse(x, y, angle, color, scale);
             },
-            raycast3DGround: (clientX, clientY) =>
-              world3DRef.current?.screenToWorldPx(clientX, clientY) ?? null,
           },
           spawnPos,
           cameraModeRef.current
@@ -358,7 +348,7 @@ export default function App() {
         const initH = Math.max(240, mountRef.current.clientHeight || window.innerHeight);
 
         const game = new Phaser.Game({
-          type: Phaser.AUTO,
+          type: Phaser.CANVAS, // um contexto WebGL a menos: quem desenha é o Three.js
           parent: mountRef.current,
           width: initW,
           height: initH,
@@ -400,7 +390,6 @@ export default function App() {
     if (threeMountRef.current) {
       const next3D = new World3DOverlayController(threeMountRef.current);
       next3D.setGraphicsQuality(settings.graphicsQuality ?? 'auto');
-      next3D.setModeVisibility(cameraMode);
       if (prevSync) {
         next3D.updateSync(prevSync);
       }
@@ -634,77 +623,59 @@ export default function App() {
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#0b0f17]">
-      {/* Clean 100% Viewport World Stage: Three.js HD-2D Engine (3D modes) / Phaser Canvas (2D Clássica) */}
+      {/* Clean 100% Viewport World Stage: Three.js */}
       <div
         data-testid="camera-3d-stage"
         data-camera-mode={cameraMode}
-        onContextMenu={(e) => {
-          if (cameraMode !== 'top_down') e.preventDefault();
-        }}
+        onContextMenu={(e) => e.preventDefault()}
         onPointerDown={(e) => {
-          if (cameraMode === 'first_person') {
-            if (!isAnyModalOpen) {
-              if (effectiveDeviceMode === 'mobile' || e.pointerType === 'touch') {
-                fpTouchLookRef.current = {
-                  active: true,
-                  pointerId: e.pointerId,
-                  lastX: e.clientX,
-                  lastY: e.clientY,
-                };
-              } else if (!document.pointerLockElement) {
-                try {
-                  const targetCanvas = threeMountRef.current?.querySelector('canvas') as
-                    | (HTMLCanvasElement & { requestPointerLock?: () => Promise<void> | void })
-                    | null;
-                  const lockRes = targetCanvas?.requestPointerLock?.();
-                  if (lockRes && typeof (lockRes as Promise<void>).catch === 'function') {
-                    (lockRes as Promise<void>).catch(() => {});
-                  }
-                } catch {
-                  // Free mouse-move look remains active even if iframe disallows Pointer Lock
-                }
+          if (isAnyModalOpen) return;
+          if (effectiveDeviceMode === 'mobile' || e.pointerType === 'touch') {
+            // um dedo por vez gira a câmera (o joystick fica fora deste elemento)
+            fpTouchLookRef.current = { active: true, pointerId: e.pointerId, lastX: e.clientX, lastY: e.clientY };
+          } else if (document.pointerLockElement) {
+            // com o mouse capturado o Phaser não recebe o clique
+            if (e.button === 0) sceneRef.current?.triggerTouchAction('attack');
+            else if (e.button === 2) sceneRef.current?.triggerTouchAction('heavy');
+          } else {
+            try {
+              const targetCanvas = threeMountRef.current?.querySelector('canvas') as
+                | (HTMLCanvasElement & { requestPointerLock?: () => Promise<void> | void })
+                | null;
+              const lockRes = targetCanvas?.requestPointerLock?.();
+              if (lockRes && typeof (lockRes as Promise<void>).catch === 'function') {
+                (lockRes as Promise<void>).catch(() => {});
               }
+            } catch {
+              // o olhar livre continua mesmo se o navegador negar a captura
             }
-          } else if (cameraMode !== 'top_down' && e.button === 2) {
-            orbitDragRef.current = { active: true, lastX: e.clientX, lastY: e.clientY };
           }
         }}
         onPointerMove={(e) => {
-          if (
-            cameraMode === 'first_person' &&
-            fpTouchLookRef.current.active &&
-            fpTouchLookRef.current.pointerId === e.pointerId
-          ) {
-            const dx = e.clientX - fpTouchLookRef.current.lastX;
-            const dy = e.clientY - fpTouchLookRef.current.lastY;
-            fpTouchLookRef.current.lastX = e.clientX;
-            fpTouchLookRef.current.lastY = e.clientY;
-            sceneRef.current?.adjustFirstPersonLook(-dx * 0.0075, -dy * 0.006);
-          } else if (orbitDragRef.current.active && cameraMode !== 'top_down' && cameraMode !== 'first_person') {
-            const dx = e.clientX - orbitDragRef.current.lastX;
-            orbitDragRef.current.lastX = e.clientX;
-            orbitDragRef.current.lastY = e.clientY;
-            world3DRef.current?.adjustOrbitYaw(-dx * 0.25);
+          const look = fpTouchLookRef.current;
+          if (look.active && look.pointerId === e.pointerId) {
+            const dx = e.clientX - look.lastX;
+            const dy = e.clientY - look.lastY;
+            look.lastX = e.clientX;
+            look.lastY = e.clientY;
+            sceneRef.current?.adjustFirstPersonLook(-dx * 0.0075, -dy * 0.005);
           }
         }}
         onPointerUp={() => {
-          orbitDragRef.current.active = false;
           fpTouchLookRef.current.active = false;
           fpTouchLookRef.current.pointerId = null;
         }}
         onPointerCancel={() => {
-          orbitDragRef.current.active = false;
           fpTouchLookRef.current.active = false;
           fpTouchLookRef.current.pointerId = null;
         }}
         onPointerLeave={() => {
-          orbitDragRef.current.active = false;
           fpTouchLookRef.current.active = false;
           fpTouchLookRef.current.pointerId = null;
         }}
-        className="absolute inset-0 h-full w-full"
+        className="absolute inset-0 h-full w-full touch-none"
       >
-        {/* Phaser Canvas Mount (handles simulation & inputs; renders in top_down mode) */}
+        {/* Phaser: só simulação e entradas */}
         <div
           ref={mountRef}
           data-testid="game-canvas-container"
@@ -724,7 +695,6 @@ export default function App() {
           hud &&
           !hud.inDungeon &&
           !hud.inInterior &&
-          cameraMode !== 'top_down' &&
           (() => {
             const grade = buildCinematicGradeBackground(
               hud.regionName,

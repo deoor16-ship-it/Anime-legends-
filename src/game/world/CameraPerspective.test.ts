@@ -1,69 +1,46 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CAMERA_MODE_PRESETS,
   clampCameraZoom,
   clampFirstPersonPitch,
-  clampOrbitYawDeg,
-  compute3DCameraRig,
+  computeShoulderCameraRig,
   computeCameraLookAheadOffset,
   computeFirstPersonCameraRig,
   cycleCameraMode,
   intersectRayWithHorizontalPlane,
+  normalizeCameraMode,
   resolveEffectiveDeviceMode,
   resolveShowTouchControls,
   shouldUseFreeMouseLook,
 } from './CameraPerspective';
 
-test('Default angled_3d camera sits behind, elevated, and laterally offset for true 3D depth', () => {
-  const angled = CAMERA_MODE_PRESETS.angled_3d;
-  assert.ok(angled.sideOffsetTiles >= 3.5, 'angled_3d must have lateral side offset');
-  assert.ok(angled.heightTiles >= 8.5, 'angled_3d must have elevated distance above ground');
-  assert.ok(angled.backOffsetTiles >= 12.0, 'angled_3d must sit back along +Z to frame wider view');
-
-  const rig = compute3DCameraRig(26, 27, 0, 'angled_3d', angled.defaultZoom);
-  assert.ok(rig.position.x > 29, 'camera X is laterally offset to the side');
-  assert.ok(rig.position.y > 9, 'camera Y is elevated above ground plane');
-  assert.ok(rig.position.z > 40, 'camera Z pulls back south of target');
-  assert.equal(rig.lookAt.x, 26);
-  assert.equal(rig.lookAt.z, 27);
-  assert.ok(rig.lookAt.y > 0.5, 'camera looks at upright hero height rather than flat floor');
+test('third person camera sits behind and over the LEFT shoulder', () => {
+  // yaw 0 olha para +Z; a esquerda do herói é +X
+  const rig = computeShoulderCameraRig(10, 0, 20, 0, -0.2, 1.42);
+  assert.ok(rig.position.x > 10.5, 'camera is left of the hero');
+  assert.ok(rig.position.z < 17, 'camera is behind the hero');
+  assert.ok(rig.position.y > 1.9 && rig.position.y < 3.5, 'just above the shoulder');
+  assert.ok(rig.lookAt.z > 25, 'looks forward');
 });
 
-test('front_3d centers laterally while keeping elevated forward perspective', () => {
-  const rig = compute3DCameraRig(49, 33, 0, 'front_3d', CAMERA_MODE_PRESETS.front_3d.defaultZoom);
-  assert.equal(rig.position.x, 49);
-  assert.ok(rig.position.y > 9.5);
-  assert.ok(rig.position.z > 46);
+test('third person camera turns a full circle with yaw', () => {
+  const back = computeShoulderCameraRig(10, 0, 20, Math.PI, -0.2, 1.42);
+  assert.ok(back.position.z > 23 && back.position.x < 9.5);
 });
 
-test('orbit yaw rotates camera around character and clamps safely', () => {
-  assert.equal(clampOrbitYawDeg(120), 48);
-  assert.equal(clampOrbitYawDeg(-120), -48);
-
-  const rigLeft = compute3DCameraRig(10, 10, 0, 'front_3d', 1.5, -30);
-  const rigRight = compute3DCameraRig(10, 10, 0, 'front_3d', 1.5, 30);
-  assert.ok(rigLeft.position.x < 10);
-  assert.ok(rigRight.position.x > 10);
-  assert.ok(rigLeft.position.z > 10 && rigRight.position.z > 10);
-});
-
-test('zoom in pulls 3D camera closer and clamps out-of-range zoom values', () => {
+test('zoom and wall pull-in shorten the camera distance', () => {
   assert.equal(clampCameraZoom(0.2), 0.85);
   assert.equal(clampCameraZoom(4.0), 2.15);
-
-  const far = compute3DCameraRig(20, 20, 0, 'angled_3d', 0.9);
-  const near = compute3DCameraRig(20, 20, 0, 'angled_3d', 2.0);
-  const distFar = Math.hypot(far.position.x - 20, far.position.y, far.position.z - 20);
-  const distNear = Math.hypot(near.position.x - 20, near.position.y, near.position.z - 20);
-  assert.ok(distNear < distFar, 'higher zoom brings 3D camera closer');
+  const dist = (zoom: number, scale = 1) => 20 - computeShoulderCameraRig(10, 0, 20, 0, 0, zoom, scale).position.z;
+  assert.ok(dist(2.0) < dist(0.9));
+  assert.ok(dist(1.42, 0.4) < dist(1.42));
 });
 
-test('cycleCameraMode rotates cleanly through angled_3d -> front_3d -> top_down -> first_person -> angled_3d', () => {
-  assert.equal(cycleCameraMode('angled_3d'), 'front_3d');
-  assert.equal(cycleCameraMode('front_3d'), 'top_down');
-  assert.equal(cycleCameraMode('top_down'), 'first_person');
-  assert.equal(cycleCameraMode('first_person'), 'angled_3d');
+test('camera cycle only has third and first person and old saves migrate', () => {
+  assert.equal(cycleCameraMode('third_person'), 'first_person');
+  assert.equal(cycleCameraMode('first_person'), 'third_person');
+  for (const old of ['angled_3d', 'front_3d', 'top_down', undefined]) assert.equal(normalizeCameraMode(old), 'third_person');
+  assert.equal(normalizeCameraMode('first_person'), 'first_person');
 });
 
 test('computeFirstPersonCameraRig positions eye cleanly forward and clamps pitch so feet & weapons stay visible', () => {
@@ -91,7 +68,7 @@ test('intersectRayWithHorizontalPlane finds ground point and look-ahead stays bo
     null
   );
 
-  const look = computeCameraLookAheadOffset(1, -1, 'angled_3d');
+  const look = computeCameraLookAheadOffset(1, -1, 'third_person');
   assert.equal(look.x, 18);
   assert.equal(look.y, -12);
 });
@@ -107,5 +84,5 @@ test('PC/Mobile settings resolve touch controls and 1st-person free mouse-look a
   assert.equal(shouldUseFreeMouseLook('first_person', false, 'pc'), true);
   assert.equal(shouldUseFreeMouseLook('first_person', true, 'pc'), false);
   assert.equal(shouldUseFreeMouseLook('first_person', false, 'mobile'), false);
-  assert.equal(shouldUseFreeMouseLook('angled_3d', false, 'pc'), false);
+  assert.equal(shouldUseFreeMouseLook('third_person', false, 'pc'), true);
 });

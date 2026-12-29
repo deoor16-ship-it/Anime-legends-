@@ -9,6 +9,7 @@ import type { CharacterAnimState } from './Character3DBuilder';
 import type { OutfitId, WeaponCategory } from '../../types/game';
 import { combatClip, type MoveName } from './CombatPoses';
 import { equipArmor, type Armor } from './ArmorSystem';
+import { isLikelyMobile } from './PerformanceLodSystem';
 
 const CLIPS = {
   idle: 'Idle_relaxed', walk: 'Walk_forwards', run: 'Run_jog_forwards', attack: 'Sword_slash',
@@ -34,6 +35,41 @@ for (const [s, side] of [['l', 'left'], ['r', 'right']] as const) {
   ];
   for (const [src, dst, parts] of fingers)
     parts.forEach((p, i) => (BONES[`${src}_0${i + 1}_${s}`] = `${side}${dst}${p}` as VRMHumanBoneName));
+}
+
+/** Celular: sem passe de contorno (metade das chamadas de desenho) e texturas de no máximo 512 px. */
+function lighten(scene: THREE.Object3D): void {
+  const done = new Set<THREE.Texture>();
+  scene.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    if (Array.isArray(mesh.material)) {
+      const [surface, ...rest] = mesh.material;
+      if (rest.length && rest.every((m) => (m as { isOutline?: boolean }).isOutline)) {
+        rest.forEach((m) => m.dispose());
+        mesh.material = surface;
+        mesh.geometry.clearGroups();
+      }
+    }
+    for (const material of [mesh.material].flat()) {
+      const m = material as unknown as Record<string, unknown>;
+      for (const key of ['map', 'shadeMultiplyTexture', 'normalMap', 'emissiveMap', 'matcapTexture']) {
+        const tex = m[key] as THREE.Texture | null | undefined;
+        if (!tex?.image || done.has(tex)) continue;
+        done.add(tex);
+        const img = tex.image as ImageBitmap;
+        const k = 512 / Math.max(img.width, img.height);
+        if (!(k < 1)) continue;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * k);
+        canvas.height = Math.round(img.height * k);
+        canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
+        tex.dispose();
+        tex.image = canvas;
+        tex.needsUpdate = true;
+      }
+    }
+  });
 }
 
 const base = () => `${import.meta.env.BASE_URL}models/`;
@@ -191,6 +227,8 @@ export class AnimeCharacter {
       o.frustumCulled = false;
       if ((o as THREE.Mesh).isMesh) o.castShadow = true;
     });
+    files.delete(file); // o arquivo cru não precisa ficar na memória
+    if (isLikelyMobile()) lighten(vrm.scene);
     const rest = await loadGltf('anim/KinemIQ_Mannequin.glb');
     const clips = await Promise.all(
       (only ?? (Object.keys(CLIPS) as ClipKey[])).map(

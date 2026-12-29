@@ -1,4 +1,4 @@
-export type CameraPerspectiveMode = 'angled_3d' | 'front_3d' | 'top_down' | 'first_person';
+export type CameraPerspectiveMode = 'third_person' | 'first_person';
 
 export interface CameraPerspectivePreset {
   mode: CameraPerspectiveMode;
@@ -30,52 +30,23 @@ export interface CameraRig3D {
 
 export const MIN_CAMERA_ZOOM = 0.85;
 export const MAX_CAMERA_ZOOM = 2.15;
-export const MAX_ORBIT_YAW_DEG = 48;
+export const MIN_SHOULDER_PITCH_RAD = -0.95;
+export const MAX_SHOULDER_PITCH_RAD = 0.4;
 export const MIN_FP_PITCH_RAD = -1.26;
 export const MAX_FP_PITCH_RAD = 0.58;
 
 export const CAMERA_MODE_PRESETS: Record<CameraPerspectiveMode, CameraPerspectivePreset> = {
-  angled_3d: {
-    mode: 'angled_3d',
-    label: '3D Lateral',
-    shortLabel: '3D Lat.',
-    description: 'Câmera 3D em perspectiva lateral inclinada com personagens e cenários em pé.',
-    sideOffsetTiles: 4.3,
-    heightTiles: 9.8,
-    backOffsetTiles: 14.2,
-    fovDeg: 42,
-    targetLiftTiles: 0.78,
+  third_person: {
+    mode: 'third_person',
+    label: '3ª Pessoa (ombro)',
+    shortLabel: '3ª P.',
+    description: 'Câmera por cima do ombro esquerdo, girando livremente em volta do herói.',
+    sideOffsetTiles: 0.72,
+    heightTiles: 1.82,
+    backOffsetTiles: 4.4,
+    fovDeg: 60,
+    targetLiftTiles: 1.82,
     defaultZoom: 1.42,
-    followOffsetY: 0,
-    spriteScaleYBoost: 1.0,
-    spriteCounterAngleDeg: 0,
-  },
-  front_3d: {
-    mode: 'front_3d',
-    label: '3D Frontal',
-    shortLabel: '3D Front.',
-    description: 'Câmera 3D frontal estilo diorama HD-2D com profundidade de cenário.',
-    sideOffsetTiles: 0,
-    heightTiles: 10.4,
-    backOffsetTiles: 14.6,
-    fovDeg: 42,
-    targetLiftTiles: 0.78,
-    defaultZoom: 1.44,
-    followOffsetY: 0,
-    spriteScaleYBoost: 1.0,
-    spriteCounterAngleDeg: 0,
-  },
-  top_down: {
-    mode: 'top_down',
-    label: '2D Clássica',
-    shortLabel: '2D',
-    description: 'Visão ortográfica clássica vista de cima.',
-    sideOffsetTiles: 0,
-    heightTiles: 14,
-    backOffsetTiles: 0.01,
-    fovDeg: 35,
-    targetLiftTiles: 0,
-    defaultZoom: 1.52,
     followOffsetY: 0,
     spriteScaleYBoost: 1.0,
     spriteCounterAngleDeg: 0,
@@ -98,20 +69,17 @@ export const CAMERA_MODE_PRESETS: Record<CameraPerspectiveMode, CameraPerspectiv
 };
 
 export function cycleCameraMode(current: CameraPerspectiveMode): CameraPerspectiveMode {
-  if (current === 'angled_3d') return 'front_3d';
-  if (current === 'front_3d') return 'top_down';
-  if (current === 'top_down') return 'first_person';
-  return 'angled_3d';
+  return current === 'third_person' ? 'first_person' : 'third_person';
+}
+
+/** Saves antigos guardavam as câmeras elevadas/2D que foram removidas. */
+export function normalizeCameraMode(mode: unknown): CameraPerspectiveMode {
+  return mode === 'first_person' ? 'first_person' : 'third_person';
 }
 
 export function clampCameraZoom(zoom: number): number {
   if (!Number.isFinite(zoom)) return 1.42;
   return Math.max(MIN_CAMERA_ZOOM, Math.min(MAX_CAMERA_ZOOM, zoom));
-}
-
-export function clampOrbitYawDeg(yawDeg: number): number {
-  if (!Number.isFinite(yawDeg)) return 0;
-  return Math.max(-MAX_ORBIT_YAW_DEG, Math.min(MAX_ORBIT_YAW_DEG, yawDeg));
 }
 
 export function clampFirstPersonPitch(pitchRad: number): number {
@@ -129,9 +97,6 @@ export function computeCameraLookAheadOffset(
   }
   const vx = Math.max(-1, Math.min(1, velX));
   const vy = Math.max(-1, Math.min(1, velY));
-  if (mode === 'top_down') {
-    return { x: vx * 10, y: vy * 8 };
-  }
   return { x: vx * 18, y: vy * 12 };
 }
 
@@ -171,52 +136,36 @@ export function computeFirstPersonCameraRig(
 }
 
 /**
- * Computes the true 3D camera world position & look-at target (in tile units, 1 tile = 32 px).
+ * Câmera em terceira pessoa acima do ombro esquerdo (unidades de tile, 1 tile = 32 px).
+ * O pivô fica à esquerda do herói, então ele aparece um pouco à direita do centro.
+ * `distanceScale` (0..1) aproxima a câmera quando há parede no caminho.
  */
-export function compute3DCameraRig(
-  targetX: number,
-  targetZ: number,
-  targetY: number,
-  mode: CameraPerspectiveMode,
+export function computeShoulderCameraRig(
+  anchorX: number,
+  anchorY: number,
+  anchorZ: number,
+  yawRad: number,
+  pitchRad: number,
   zoom: number,
-  orbitYawDeg = 0,
-  lookAheadX = 0,
-  lookAheadZ = 0,
-  isInterior = false
+  distanceScale = 1
 ): CameraRig3D {
-  if (mode === 'first_person') {
-    const yawRad = (orbitYawDeg * Math.PI) / 180;
-    return computeFirstPersonCameraRig(targetX, targetY, targetZ, yawRad, -0.18, 0);
-  }
-  const preset = CAMERA_MODE_PRESETS[mode];
-  const clampedZoom = clampCameraZoom(zoom);
-  // Higher zoom moves camera closer to character; indoor rooms pull slightly closer too
-  const zoomFactor = (preset.defaultZoom / clampedZoom) * (isInterior ? 0.86 : 1.0);
-
-  const yawRad = (clampOrbitYawDeg(orbitYawDeg) * Math.PI) / 180;
-  const baseSide = preset.sideOffsetTiles * zoomFactor;
-  const baseBack = preset.backOffsetTiles * zoomFactor;
-
-  const cosY = Math.cos(yawRad);
+  const preset = CAMERA_MODE_PRESETS.third_person;
+  const pitch = Math.max(MIN_SHOULDER_PITCH_RAD, Math.min(MAX_SHOULDER_PITCH_RAD, clampFirstPersonPitch(pitchRad)));
   const sinY = Math.sin(yawRad);
-  const rotatedSide = baseSide * cosY + baseBack * sinY;
-  const rotatedBack = -baseSide * sinY + baseBack * cosY;
-
-  const lookX = targetX + lookAheadX;
-  const lookZ = targetZ + lookAheadZ;
-  const lookY = targetY + preset.targetLiftTiles;
+  const cosY = Math.cos(yawRad);
+  const dir = { x: sinY * Math.cos(pitch), y: Math.sin(pitch), z: cosY * Math.cos(pitch) };
+  const scale = Math.max(0.2, Math.min(1, distanceScale));
+  const distance = preset.backOffsetTiles * (preset.defaultZoom / clampCameraZoom(zoom)) * scale;
+  const side = preset.sideOffsetTiles * Math.min(1, scale * 1.4);
+  const pivot = { x: anchorX + cosY * side, y: anchorY + preset.heightTiles, z: anchorZ - sinY * side };
 
   return {
     position: {
-      x: lookX + rotatedSide,
-      y: Math.max(2.2, targetY + preset.heightTiles * zoomFactor),
-      z: lookZ + rotatedBack,
+      x: pivot.x - dir.x * distance,
+      y: Math.max(anchorY + 0.45, pivot.y - dir.y * distance),
+      z: pivot.z - dir.z * distance,
     },
-    lookAt: {
-      x: lookX,
-      y: lookY,
-      z: lookZ,
-    },
+    lookAt: { x: pivot.x + dir.x * 8, y: pivot.y + dir.y * 8, z: pivot.z + dir.z * 8 },
     fovDeg: preset.fovDeg,
   };
 }
@@ -265,5 +214,5 @@ export function shouldUseFreeMouseLook(
   isModalOpen: boolean,
   effectiveDeviceMode: 'pc' | 'mobile'
 ): boolean {
-  return cameraMode === 'first_person' && !isModalOpen && effectiveDeviceMode === 'pc';
+  return (cameraMode === 'first_person' || cameraMode === 'third_person') && !isModalOpen && effectiveDeviceMode === 'pc';
 }

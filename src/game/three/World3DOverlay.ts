@@ -18,8 +18,7 @@ import {
 } from '../combat/WeaponTrailSystem';
 import { WeatherKind, computeAtmosphereOverlay, getTimePhase } from '../world/AtmosphereSystem';
 import {
-  clampOrbitYawDeg,
-  compute3DCameraRig,
+  computeShoulderCameraRig,
   computeFirstPersonCameraRig,
   intersectRayWithHorizontalPlane,
 } from '../world/CameraPerspective';
@@ -68,6 +67,7 @@ import { CombatVfxEngine } from './CombatVfxEngine';
 import {
   resolveEntityLodTier,
   resolveGraphicsQualityProfile,
+  isLikelyMobile,
   shouldLodAnimateFull,
   shouldLodCastShadow,
 } from './PerformanceLodSystem';
@@ -356,12 +356,14 @@ export class World3DOverlayController {
   private outlineFogSyncAcc = 0;
 
   private syncState: World3DSyncState | null = null;
-  private orbitYawDeg = 0;
-  private targetOrbitYawDeg = 0;
+  private camDistScale = 1;
+  private readonly isMobile = isLikelyMobile();
+  /** Resolução dinâmica: reduz se o celular não der conta. */
+  private frameAvg = 1 / 60;
+  private frameAvgAcc = 0;
+  private animeNpcBudget = 3;
   private smoothCamPos = new THREE.Vector3(26, 7.5, 38);
   private smoothCamLook = new THREE.Vector3(26, 0.7, 27);
-  private _camTargetPos = new THREE.Vector3();
-  private _camTargetLook = new THREE.Vector3();
   private camInitialized = false;
   private lastSceneContextKey = '';
 
@@ -634,7 +636,8 @@ export class World3DOverlayController {
     const initProfile = resolveGraphicsQualityProfile(
       this.graphicsQuality,
       window.devicePixelRatio || 1,
-      this.isSoftwareGl
+      this.isSoftwareGl,
+      this.isMobile
     );
     this.renderer.setPixelRatio(initProfile.dprCap);
     this.renderer.shadowMap.enabled = initProfile.shadowsEnabled;
@@ -1307,16 +1310,38 @@ export class World3DOverlayController {
     }
   }
 
-  public adjustOrbitYaw(deltaDeg: number): void {
-    this.targetOrbitYawDeg = clampOrbitYawDeg(this.targetOrbitYawDeg + deltaDeg);
-  }
-
-  public resetOrbitYaw(): void {
-    this.targetOrbitYawDeg = 0;
-  }
-
-  public getOrbitYawDeg(): number {
-    return this.orbitYawDeg;
+  /** Fração (0..1) do caminho entre o herói e a câmera que está livre de paredes. */
+  private cameraFreeFraction(
+    st: World3DSyncState,
+    px: number,
+    pz: number,
+    camX: number,
+    camZ: number,
+    indoors: boolean
+  ): number {
+    const layout = indoors ? st.activeLayout : null;
+    const buildings: Array<{ x: number; z: number }> = [];
+    if (!indoors) {
+      for (const p of st.props) {
+        if (!ARCHITECTURAL_PROPS.has(p.kind)) continue;
+        const x = p.sprite.x * PX_TO_3D;
+        const z = p.sprite.y * PX_TO_3D;
+        if (Math.abs(x - px) < 8 && Math.abs(z - pz) < 8) buildings.push({ x, z });
+      }
+    }
+    for (let i = 2; i <= 12; i++) {
+      const t = i / 12;
+      const x = px + (camX - px) * t;
+      const z = pz + (camZ - pz) * t;
+      let blocked = buildings.some((b) => Math.abs(x - b.x) < 1.6 && Math.abs(z - b.z) < 1.2);
+      if (layout) {
+        const tx = Math.floor((x / PX_TO_3D - layout.originPxX) / layout.tileSize);
+        const ty = Math.floor((z / PX_TO_3D - layout.originPxY) / layout.tileSize);
+        blocked = tx < 0 || ty < 0 || tx >= layout.cols || ty >= layout.rows || Boolean(layout.solid[ty]?.[tx]);
+      }
+      if (blocked) return Math.max(0.25, (i - 1) / 12);
+    }
+    return 1;
   }
 
   public setGraphicsQuality(quality: GraphicsQuality): void {
@@ -1324,7 +1349,8 @@ export class World3DOverlayController {
     const profile = resolveGraphicsQualityProfile(
       quality,
       window.devicePixelRatio || 1,
-      this.isSoftwareGl
+      this.isSoftwareGl,
+      this.isMobile
     );
     this.renderer.setPixelRatio(profile.dprCap);
 
@@ -1366,9 +1392,6 @@ export class World3DOverlayController {
     this.resize(this.lastW, this.lastH);
   }
 
-  public setModeVisibility(mode: CameraPerspectiveMode): void {
-    this.renderer.domElement.style.display = mode === 'top_down' ? 'none' : 'block';
-  }
 
   /**
    * Raycasts screen pointer coordinates (CSS px relative to viewport) onto the y = 0 3D ground plane,
@@ -3410,6 +3433,21 @@ export class World3DOverlayController {
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTs) / 1000));
     this.lastTs = now;
     this.frameCounter++;
+    this.animeNpcBudget = 3;
+
+    if (this.isMobile && this.graphicsQuality === 'auto') {
+      this.frameAvg += (dt - this.frameAvg) * 0.05;
+      this.frameAvgAcc += dt;
+      if (this.frameAvgAcc > 4) {
+        this.frameAvgAcc = 0;
+        const ratio = this.renderer.getPixelRatio();
+        const next = this.frameAvg > 1 / 28 ? Math.max(0.7, ratio - 0.15) : ratio;
+        if (next < ratio) {
+          this.renderer.setPixelRatio(next);
+          this.renderer.setSize(this.lastW, this.lastH, false);
+        }
+      }
+    }
 
     const cw = Math.max(320, this.container.clientWidth || window.innerWidth);
     const ch = Math.max(240, this.container.clientHeight || window.innerHeight);
@@ -3434,19 +3472,6 @@ export class World3DOverlayController {
       return;
     }
 
-    if (st.cameraMode === 'top_down') {
-      this.setModeVisibility('top_down');
-      if (this.isSoftwareGl) {
-        afterSoftwareDraw(this.renderer, this.tick, (id) => {
-          this.timerId = id;
-        });
-      } else {
-        this.rafId = requestAnimationFrame(this.tick);
-      }
-      return;
-    }
-    this.setModeVisibility(st.cameraMode);
-
     // 1. Update Overworld / Interior Visibility (ground chunk streaming runs after camera snap below)
     const hideOverworld = st.inDungeon || st.inInterior;
     if (!hideOverworld) {
@@ -3463,70 +3488,37 @@ export class World3DOverlayController {
       this.ensureInteriorRoom(st);
     }
 
-    // 2. Update 3D Camera Position & Orientation (Zero-GC exponential damping + subtle building occlusion pull-in)
-    this.orbitYawDeg += (this.targetOrbitYawDeg - this.orbitYawDeg) * (1 - Math.exp(-10 * dt));
+    // 2. Câmera: 1ª pessoa ou 3ª pessoa sobre o ombro esquerdo
     const px3d = st.player.x * PX_TO_3D;
     const pz3d = st.player.y * PX_TO_3D;
     const playerSurfaceY = this.getSurfaceHeightAt3D(st, px3d, pz3d);
     const py3d = playerSurfaceY + st.playerZ * PX_TO_3D * 0.45;
     const isFP = st.cameraMode === 'first_person';
-    const rig = isFP
-      ? computeFirstPersonCameraRig(
-          px3d,
-          playerSurfaceY + st.playerZ * PX_TO_3D,
-          pz3d,
-          st.firstPersonYawRad ?? st.playerFacingRad,
-          st.firstPersonPitchRad ?? -0.18,
-          Math.abs(st.velX) + Math.abs(st.velY) > 0.05 ? Math.sin(performance.now() * 0.012) * 0.032 : 0
-        )
-      : compute3DCameraRig(
-          px3d,
-          pz3d,
-          py3d,
-          st.cameraMode,
-          st.zoom,
-          this.orbitYawDeg,
-          st.velX * 0.65,
-          st.velY * 0.45,
-          hideOverworld
-        );
-
-    this._camTargetPos.set(rig.position.x, rig.position.y, rig.position.z);
-    this._camTargetLook.set(rig.lookAt.x, rig.lookAt.y, rig.lookAt.z);
-    // Enquadramento mais próximo para o personagem ser legível
-    if (!isFP) this._camTargetPos.lerp(this._camTargetLook, 0.28);
-
-    // Subtle wall/roof occlusion pull-in when player stands closely south of tall buildings in 3D view
-    if (!isFP && !hideOverworld) {
-      for (let i = 0; i < st.props.length; i++) {
-        const p = st.props[i];
-        if (!ARCHITECTURAL_PROPS.has(p.kind)) continue;
-        const bx = p.sprite.x * PX_TO_3D;
-        const bz = p.sprite.y * PX_TO_3D;
-        if (Math.abs(bx - px3d) < 2.1 && bz > pz3d + 0.4 && bz < this._camTargetPos.z - 0.5) {
-          this._camTargetPos.lerp(this._camTargetLook, 0.24);
-          this._camTargetPos.y += 1.05;
-          break;
-        }
-      }
+    const yaw = st.firstPersonYawRad ?? st.playerFacingRad;
+    const pitch = st.firstPersonPitchRad ?? -0.18;
+    let rig;
+    if (isFP) {
+      rig = computeFirstPersonCameraRig(
+        px3d,
+        playerSurfaceY + st.playerZ * PX_TO_3D,
+        pz3d,
+        yaw,
+        pitch,
+        Math.abs(st.velX) + Math.abs(st.velY) > 0.05 ? Math.sin(performance.now() * 0.012) * 0.032 : 0
+      );
+    } else {
+      // aproxima na hora quando há parede no caminho e volta devagar
+      const full = computeShoulderCameraRig(px3d, py3d, pz3d, yaw, pitch, st.zoom);
+      const free = this.cameraFreeFraction(st, px3d, pz3d, full.position.x, full.position.z, hideOverworld);
+      this.camDistScale = free < this.camDistScale ? free : this.camDistScale + (free - this.camDistScale) * (1 - Math.exp(-4 * dt));
+      rig = computeShoulderCameraRig(px3d, py3d, pz3d, yaw, pitch, st.zoom, this.camDistScale);
     }
+    this.smoothCamPos.set(rig.position.x, rig.position.y, rig.position.z);
+    this.smoothCamLook.set(rig.lookAt.x, rig.lookAt.y, rig.lookAt.z);
 
     const sceneCtxKey = hideOverworld ? `in_${st.activeLayout?.kind ?? 'room'}_${st.activeLayout?.originPxX ?? 0}` : 'overworld';
     const roomChanged = this.lastSceneContextKey !== sceneCtxKey;
     this.lastSceneContextKey = sceneCtxKey;
-    const jumpDist = Math.hypot(
-      this._camTargetPos.x - this.smoothCamPos.x,
-      this._camTargetPos.z - this.smoothCamPos.z
-    );
-    if (!this.camInitialized || roomChanged || jumpDist > 12 || isFP) {
-      this.smoothCamPos.copy(this._camTargetPos);
-      this.smoothCamLook.copy(this._camTargetLook);
-      this.camInitialized = true;
-    } else {
-      const camLerp = 1 - Math.exp(-11 * dt);
-      this.smoothCamPos.lerp(this._camTargetPos, camLerp);
-      this.smoothCamLook.lerp(this._camTargetLook, camLerp);
-    }
     const targetNear = isFP ? 0.08 : 0.35;
     const targetFov = rig.fovDeg + this.combatVfx.juiceState.fovPunch;
     if (Math.abs(this.camera.fov - targetFov) > 0.02 || Math.abs(this.camera.near - targetNear) > 0.01) {
@@ -3691,9 +3683,7 @@ export class World3DOverlayController {
     this.updateWaterParticles3D(st, px3d, pz3d, dt, nowSec);
 
     // 6. Overworld World Props (Pure 3D Organic Buildings, Fortress Walls, Trees, Fountain, Rocks & 3D Windmill)
-    const cullRadiusX = 36;
-    const cullMinZ = -34;
-    const cullMaxZ = 26;
+    const cullRadiusX = this.isMobile ? 26 : 34;
     if (!hideOverworld) {
       for (let i = 0; i < st.props.length; i++) {
         const p = st.props[i];
@@ -3701,7 +3691,7 @@ export class World3DOverlayController {
         const z = p.sprite.y * PX_TO_3D;
         const dx = x - this.smoothCamLook.x;
         const dz = z - this.smoothCamLook.z;
-        const inView = Math.abs(dx) <= cullRadiusX && dz >= cullMinZ && dz <= cullMaxZ;
+        const inView = Math.abs(dx) <= cullRadiusX && Math.abs(dz) <= cullRadiusX;
 
         let node = this.propNodes.get(i);
         if (!inView) {
@@ -3893,7 +3883,7 @@ export class World3DOverlayController {
         this.npcRigs.set(npc.id, node);
       }
 
-      const inView = Math.abs(x - this.smoothCamLook.x) <= cullRadiusX && Math.abs(z - this.smoothCamLook.z) <= 28;
+      const inView = Math.abs(x - this.smoothCamLook.x) <= cullRadiusX && Math.abs(z - this.smoothCamLook.z) <= cullRadiusX;
       node.group.visible = inView;
       if (!inView) continue;
 
@@ -3935,7 +3925,7 @@ export class World3DOverlayController {
       }
       const x = a.sprite.x * PX_TO_3D;
       const z = a.sprite.y * PX_TO_3D;
-      const inView = Math.abs(x - this.smoothCamLook.x) <= cullRadiusX && Math.abs(z - this.smoothCamLook.z) <= 26;
+      const inView = Math.abs(x - this.smoothCamLook.x) <= cullRadiusX && Math.abs(z - this.smoothCamLook.z) <= cullRadiusX;
       if (!inView) {
         if (node) node.group.visible = false;
         continue;
@@ -4006,7 +3996,7 @@ export class World3DOverlayController {
       seenEnemies.add(en.id);
       const x = en.sprite.x * PX_TO_3D;
       const z = en.sprite.y * PX_TO_3D;
-      const inView = Math.abs(x - this.smoothCamLook.x) <= cullRadiusX && Math.abs(z - this.smoothCamLook.z) <= 28;
+      const inView = Math.abs(x - this.smoothCamLook.x) <= cullRadiusX && Math.abs(z - this.smoothCamLook.z) <= cullRadiusX;
 
       let node = this.enemyRigs.get(en.id);
       if (!inView) {
@@ -4122,7 +4112,7 @@ export class World3DOverlayController {
       if (!inter.sprite.visible || inter.sprite.frame?.texture.key === 'fx_pixel') continue;
       const x = inter.sprite.x * PX_TO_3D;
       const z = inter.sprite.y * PX_TO_3D;
-      const inView = Math.abs(x - this.smoothCamLook.x) <= cullRadiusX && Math.abs(z - this.smoothCamLook.z) <= 28;
+      const inView = Math.abs(x - this.smoothCamLook.x) <= cullRadiusX && Math.abs(z - this.smoothCamLook.z) <= cullRadiusX;
 
       if (inter.kind === 'chest') {
         seenChests.add(inter.id);
@@ -4186,7 +4176,7 @@ export class World3DOverlayController {
       if (!lm.active || (hideOverworld && lm.kind !== 'portal')) continue;
       const lx = lm.x * PX_TO_3D;
       const lz = lm.y * PX_TO_3D;
-      if (Math.abs(lx - this.smoothCamLook.x) > cullRadiusX || Math.abs(lz - this.smoothCamLook.z) > 28) continue;
+      if (Math.abs(lx - this.smoothCamLook.x) > cullRadiusX || Math.abs(lz - this.smoothCamLook.z) > cullRadiusX) continue;
       seenLandmarks.add(lm.id);
       const lmSurfY = this.getSurfaceHeightAt3D(st, lx, lz);
 
@@ -4607,6 +4597,15 @@ export class World3DOverlayController {
     moving: boolean,
     dt: number
   ): void {
+    // modelo anime só para quem está perto; no celular, no máximo 3 de cada vez
+    const near = node.group.position.distanceToSquared(this.playerGroup.position) < (this.isMobile ? 11 * 11 : 22 * 22);
+    if (!near || (this.isMobile && this.animeNpcBudget <= 0)) {
+      const hidden = this.animeNpcs.get(node.group);
+      if (hidden) hidden.root.visible = false;
+      node.rig.root.visible = true;
+      return;
+    }
+    this.animeNpcBudget--;
     if (!this.animeNpcs.has(node.group)) {
       this.animeNpcs.set(node.group, null);
       AnimeCharacter.load(`npc/${role}.glb`, node.rig.height3d * 1.12, ['idle', 'walk'])
@@ -4619,6 +4618,7 @@ export class World3DOverlayController {
     const npc = this.animeNpcs.get(node.group);
     if (!npc) return;
     if (npc.root.parent !== node.group) node.group.add(npc.root);
+    npc.root.visible = true;
     node.rig.root.visible = false;
     npc.root.rotation.y = node.rig.root.rotation.y;
     npc.update(moving ? 'walk' : 'idle', 0, dt);
