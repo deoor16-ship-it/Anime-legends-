@@ -43,6 +43,7 @@ import {
   setFirstPersonMode,
 } from './Character3DBuilder';
 import { AnimeCharacter } from './AnimeCharacter';
+import { HIT_AT, WeaponFx } from './WeaponFx';
 import { BladeTrail } from './BladeTrail';
 import { buildHeroWeapon, type HeroWeapon } from './HeroWeapons';
 import { createSpriteLabelTexture, World3DMaterialBank } from './World3DArchitecture';
@@ -3613,6 +3614,7 @@ export class World3DOverlayController {
     }
 
     this.syncAnimeHero(st, isFP, dt);
+    this.weaponFx?.update(dt);
 
     const shadowScale = Math.max(0.55, 1 - st.playerZ / 110);
     this.playerShadow.scale.set(1.05 * shadowScale, 1, 0.72 * shadowScale);
@@ -4533,6 +4535,11 @@ export class World3DOverlayController {
     this.waterParticleInstanced.instanceMatrix.needsUpdate = true;
   }
 
+  private weaponFx: WeaponFx | null = null;
+  private fxMove = '';
+  private fxProgress = 0;
+  private fxFired = false;
+
   /** Troca o boneco procedural pelo modelo anime assim que ele termina de carregar. */
   private syncAnimeHero(st: World3DSyncState, isFP: boolean, dt: number): void {
     const rig = this.playerRig!;
@@ -4585,6 +4592,21 @@ export class World3DOverlayController {
     hero.root.rotation.y = rig.root.rotation.y;
     hero.root.position.y = st.playerZ * PX_TO_3D;
     hero.update(st.playerAnimName, st.playerActionProgress, dt);
+    this.weaponFx ??= new WeaponFx(this.scene);
+    const move = st.playerAnimName;
+    const striking = move.startsWith('atk') || move === 'cast';
+    const hitAt = HIT_AT[st.equippedWeaponCategory] ?? 0.4;
+    // um efeito por golpe: quando a animação passa pelo momento do impacto
+    if (striking && (move !== this.fxMove || st.playerActionProgress < this.fxProgress)) this.fxFired = false;
+    if (striking && !this.fxFired && st.playerActionProgress >= hitAt) {
+      this.fxFired = true;
+      this.weaponFx.strike(
+        st.equippedWeaponCategory, st.equippedWeaponId, move, move === 'atk3' ? 2 : move === 'atk2' ? 1 : 0,
+        this.playerGroup.position.clone(), rig.root.rotation.y, CHAR_SCALE
+      );
+    }
+    this.fxMove = move;
+    this.fxProgress = st.playerActionProgress;
     this.playerGroup.updateMatrixWorld(true);
     const swinging = st.playerAnimName.startsWith('atk');
     for (const b of this.bladeTrails) {
@@ -4664,6 +4686,7 @@ export class World3DOverlayController {
   public dispose(): void {
     this.disposed = true;
     this.animeHero?.dispose();
+    this.weaponFx?.dispose();
     this.bladeTrails.forEach((b) => b.trail.dispose());
     this.animeNpcs.forEach((n) => n?.dispose());
     this.animeBosses.forEach((b) => b?.dispose());
