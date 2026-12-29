@@ -42,6 +42,7 @@ import {
   NpcRole3D,
   setFirstPersonMode,
 } from './Character3DBuilder';
+import { AnimeCharacter } from './AnimeCharacter';
 import { createSpriteLabelTexture, World3DMaterialBank } from './World3DArchitecture';
 import {
   afterSoftwareDraw,
@@ -463,6 +464,11 @@ export class World3DOverlayController {
   private playerGroup = new THREE.Group();
   private playerRig: Character3DRig | null = null;
   private playerRigKey = '';
+  private animeHero: AnimeCharacter | null = null;
+  private animeHeroWeaponKey = '';
+  private animeHeroRequested = false;
+  private animeHeroWeapons: BuiltWeapon3D[] = [];
+  private animeBosses = new Map<string, AnimeCharacter | null>();
   private playerShadow: THREE.Mesh;
   private comboRingOuter: THREE.Mesh;
   private comboRingInner: THREE.Mesh;
@@ -3483,6 +3489,8 @@ export class World3DOverlayController {
 
     this._camTargetPos.set(rig.position.x, rig.position.y, rig.position.z);
     this._camTargetLook.set(rig.lookAt.x, rig.lookAt.y, rig.lookAt.z);
+    // Enquadramento mais próximo para o personagem ser legível
+    if (!isFP) this._camTargetPos.lerp(this._camTargetLook, 0.28);
 
     // Subtle wall/roof occlusion pull-in when player stands closely south of tall buildings in 3D view
     if (!isFP && !hideOverworld) {
@@ -3605,6 +3613,8 @@ export class World3DOverlayController {
         nowSec
       );
     }
+
+    this.syncAnimeHero(st, isFP, dt);
 
     const shadowScale = Math.max(0.55, 1 - st.playerZ / 110);
     this.playerShadow.scale.set(1.05 * shadowScale, 1, 0.72 * shadowScale);
@@ -4086,6 +4096,8 @@ export class World3DOverlayController {
         );
       }
 
+      if (en.kind === 'boss_guardian') this.syncAnimeBoss(en, node, anim, dt);
+
       node.hpBarGroup.visible = en.showBar && lodTier !== 'far';
       if (node.hpBarGroup.visible) {
         const ratio = Math.max(0, Math.min(1, en.hp / Math.max(1, en.maxHp)));
@@ -4514,7 +4526,93 @@ export class World3DOverlayController {
     this.waterParticleInstanced.instanceMatrix.needsUpdate = true;
   }
 
+  /** Troca o boneco procedural pelo modelo anime assim que ele termina de carregar. */
+  private syncAnimeHero(st: World3DSyncState, isFP: boolean, dt: number): void {
+    const rig = this.playerRig!;
+    if (!this.animeHeroRequested) {
+      this.animeHeroRequested = true;
+      AnimeCharacter.load('deoor.vrm', 1.85)
+        .then((hero) => {
+          if (this.disposed) return hero.dispose();
+          this.animeHero = hero;
+          this.playerGroup.add(hero.root);
+        })
+        .catch((e) => console.warn('Deoor 3D indisponível, usando o modelo antigo:', e));
+    }
+    const hero = this.animeHero;
+    if (!hero) return;
+    const show = !st.hidePlayerHero && !isFP;
+    hero.root.visible = show;
+    if (!show) return;
+    rig.root.visible = false;
+
+    const weaponKey = `${st.equippedWeaponId}_${st.equippedWeaponCategory}_${st.equippedWeaponRarity ?? 'Comum'}`;
+    if (weaponKey !== this.animeHeroWeaponKey) {
+      this.animeHeroWeaponKey = weaponKey;
+      this.animeHeroWeapons.forEach((w) => {
+        w.root.parent?.removeFromParent();
+        w.dispose();
+      });
+      const category = st.equippedWeaponCategory;
+      const sides: Array<'left' | 'right'> =
+        category === 'Espadas Duplas' ? ['right', 'left'] : category === 'Arco' || category === 'Grimório' ? ['left'] : ['right'];
+      this.animeHeroWeapons = sides.map((side) => {
+        const built = buildWeapon3DModel(
+          st.equippedWeaponId,
+          category,
+          this.surfaceBumps.clothBump,
+          side === 'left' ? 'held_left' : 'held_right',
+          st.equippedWeaponRarity ?? 'Comum'
+        );
+        built.slashArcMesh.visible = false;
+        const sock = new THREE.Group();
+        sock.rotation.x = -Math.PI / 2;
+        sock.scale.setScalar(0.55);
+        sock.add(built.root);
+        hero.hold(sock, side);
+        return built;
+      });
+    }
+    hero.root.rotation.y = rig.root.rotation.y;
+    hero.root.position.y = st.playerZ * PX_TO_3D;
+    hero.update(st.playerAnimName, st.playerActionProgress, dt);
+  }
+
+  private syncAnimeBoss(
+    en: World3DEnemyRef,
+    node: { group: THREE.Group; rig: Character3DRig },
+    anim: CharacterAnimState,
+    dt: number
+  ): void {
+    if (!this.animeBosses.has(en.id)) {
+      this.animeBosses.set(en.id, null);
+      AnimeCharacter.load('corrompido.vrm', 2.9)
+        .then((boss) => {
+          if (this.disposed) return boss.dispose();
+          const sword = buildWeapon3DModel('wpn_iron_blades', 'Espadas Duplas', undefined, 'held_right', 'Comum');
+          sword.slashArcMesh.visible = false;
+          const sock = new THREE.Group();
+          sock.rotation.x = -Math.PI / 2;
+          sock.scale.setScalar(0.85);
+          sock.add(sword.root);
+          boss.hold(sock, 'right');
+          this.animeBosses.set(en.id, boss);
+        })
+        .catch((e) => console.warn('Boss 3D indisponível, usando o modelo antigo:', e));
+    }
+    const boss = this.animeBosses.get(en.id);
+    if (!boss) return;
+    if (boss.root.parent !== node.group) node.group.add(boss.root);
+    node.rig.root.visible = false;
+    boss.root.rotation.y = node.rig.root.rotation.y;
+    boss.update(anim, anim === 'recover' ? 1 : 0.22, dt);
+  }
+
   public dispose(): void {
+    this.disposed = true;
+    this.animeHero?.dispose();
+    this.animeBosses.forEach((b) => b?.dispose());
+    this.animeHeroWeapons.forEach((w) => w.dispose());
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
     clearTimeout(this.timerId);
