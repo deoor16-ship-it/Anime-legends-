@@ -6,6 +6,8 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { VRM, VRMLoaderPlugin, VRMUtils, type VRMHumanBoneName } from '@pixiv/three-vrm';
 import type { CharacterAnimState } from './Character3DBuilder';
+import type { OutfitId } from '../../types/game';
+import { equipArmor, type Armor } from './ArmorSystem';
 
 const CLIPS = {
   idle: 'Idle_relaxed', walk: 'Walk_forwards', run: 'Run_jog_forwards', attack: 'Sword_slash',
@@ -149,11 +151,21 @@ export class AnimeCharacter {
   private mixer: THREE.AnimationMixer;
   private actions = new Map<ClipKey, THREE.AnimationAction>();
   private current: ClipKey | null = null;
+  private restBones = new Map<VRMHumanBoneName, THREE.Matrix4>();
+  private armor: Armor | null = null;
+  private outfit: OutfitId | null = null;
 
   private constructor(readonly vrm: VRM, clips: Array<[ClipKey, THREE.AnimationClip]>, height: number) {
     const size = new THREE.Box3().setFromObject(vrm.scene).getSize(new THREE.Vector3());
     this.root.scale.setScalar(height / size.y);
     this.root.add(vrm.scene);
+    // pose de repouso de cada osso, no espaço do modelo: base para encaixar armaduras
+    this.root.updateMatrixWorld(true);
+    const inverse = vrm.scene.matrixWorld.clone().invert();
+    for (const name of Object.values(BONES).concat('neck')) {
+      const bone = vrm.humanoid.getRawBoneNode(name);
+      if (bone) this.restBones.set(name, inverse.clone().multiply(bone.matrixWorld));
+    }
     // o AnimationMixer só encontra os ossos normalizados se estiverem na cena
     vrm.scene.add(vrm.humanoid.normalizedHumanBonesRoot);
     this.mixer = new THREE.AnimationMixer(vrm.scene);
@@ -184,6 +196,16 @@ export class AnimeCharacter {
     return new AnimeCharacter(vrm, clips, height);
   }
 
+  /** Troca o conjunto de armadura visível. */
+  async wear(outfit: OutfitId): Promise<void> {
+    if (outfit === this.outfit) return;
+    this.outfit = outfit;
+    const armor = await equipArmor(this.vrm, this.restBones, outfit);
+    if (this.outfit !== outfit) return armor.dispose();
+    this.armor?.dispose();
+    this.armor = armor;
+  }
+
   /** Prende um objeto à mão, compensando a escala do personagem. */
   hold(object: THREE.Object3D, side: 'left' | 'right'): void {
     const hand = this.vrm.humanoid.getRawBoneNode(`${side}Hand`);
@@ -209,6 +231,8 @@ export class AnimeCharacter {
   }
 
   dispose(): void {
+    this.outfit = null;
+    this.armor?.dispose();
     this.mixer.stopAllAction();
     this.root.removeFromParent();
     VRMUtils.deepDispose(this.vrm.scene);

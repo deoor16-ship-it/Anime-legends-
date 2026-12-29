@@ -1,0 +1,140 @@
+/**
+ * Armaduras modulares: peças 3D (MIT, github.com/holokat/game-assets) presas aos ossos do herói.
+ * Novo conjunto = nova entrada em SETS; nova peça = arquivo em public/models/armor.
+ */
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import type { VRM, VRMHumanBoneName } from '@pixiv/three-vrm';
+import type { OutfitId } from '../../types/game';
+
+interface ArmorSet { pieces: string[]; base: number; trim: number; glow?: number; metal: number; rough: number }
+
+const pieces = (mat: string, ...names: string[]) => names.map((n) => `${mat}_${n}`);
+const SETS: Record<OutfitId, ArmorSet> = {
+  casual: { pieces: pieces('leather', 'wrists', 'waist', 'feet'), base: 0x2a1d1c, trim: 0x8d96a8, metal: 0.35, rough: 0.55 },
+  shadow_warrior: { pieces: pieces('leather', 'chest', 'wrists', 'waist', 'legs', 'feet'), base: 0x17151f, trim: 0xa3162c, metal: 0.45, rough: 0.45 },
+  celestial_knight: { pieces: pieces('plate', 'chest', 'wrists', 'waist', 'legs', 'feet'), base: 0xc9d3e6, trim: 0xe0b14a, metal: 0.85, rough: 0.28 },
+  arcane_warrior: { pieces: [...pieces('chain', 'chest', 'wrists', 'waist', 'legs', 'feet'), 'cloth_back'], base: 0x2b3f8f, trim: 0x66d9ff, glow: 0x1b6fa8, metal: 0.55, rough: 0.4 },
+  crimson_demon: { pieces: [...pieces('plate', 'chest', 'wrists', 'waist', 'legs', 'feet'), 'plate_back'], base: 0x3a0a10, trim: 0xff3b30, glow: 0x8a0f08, metal: 0.75, rough: 0.32 },
+  divine_guardian: { pieces: [...pieces('plate', 'chest', 'wrists', 'waist', 'legs', 'feet'), 'plate_back'], base: 0xf2eee0, trim: 0xffc93c, glow: 0x8a6510, metal: 0.8, rough: 0.22 },
+};
+
+type P = [number, number, number];
+/** Trechos do corpo no espaço das peças (y para cima, altura ~8,2) e os ossos correspondentes. */
+interface Segment { bone: VRMHumanBoneName; end: VRMHumanBoneName; a: P; b: P; girth: number; depth: number }
+const segments: Segment[] = [
+  { bone: 'upperChest', end: 'neck', a: [0, 5.3, 0], b: [0, 6.55, 0], girth: 0.182, depth: 0.232 },
+  { bone: 'hips', end: 'spine', a: [0, 4.1, 0], b: [0, 4.8, 0], girth: 0.172, depth: 0.205 },
+];
+for (const [s, side] of [[-1, 'left'], [1, 'right']] as const) {
+  // no espaço do VRM 0.x o lado esquerdo fica em -x (depois de girar a peça 180°)
+  const x = (v: number) => -s * v;
+  segments.push(
+    { bone: `${side}UpperArm`, end: `${side}LowerArm`, a: [x(1.2), 6.15, 0], b: [x(1.52), 4.95, 0], girth: 0.2, depth: 0.2 },
+    { bone: `${side}LowerArm`, end: `${side}Hand`, a: [x(1.52), 4.95, 0], b: [x(1.76), 4.0, 0.05], girth: 0.2, depth: 0.2 },
+    { bone: `${side}UpperLeg`, end: `${side}LowerLeg`, a: [x(0.55), 4.0, 0], b: [x(0.66), 2.2, 0], girth: 0.215, depth: 0.27 },
+    { bone: `${side}LowerLeg`, end: `${side}Foot`, a: [x(0.66), 2.2, 0], b: [x(0.76), 0.45, 0], girth: 0.215, depth: 0.27 },
+    { bone: `${side}Foot`, end: `${side}Toes`, a: [x(0.95), 0.45, 0], b: [x(0.97), 0.08, 0.6], girth: 0.2, depth: 0.2 }
+  );
+}
+
+const loader = new GLTFLoader();
+const files = new Map<string, Promise<THREE.Group>>();
+const loadPiece = (name: string) => {
+  let p = files.get(name);
+  if (!p) {
+    p = loader.loadAsync(`${import.meta.env.BASE_URL}models/armor/${name}.glb`).then((g) => g.scene);
+    p.catch(() => files.delete(name));
+    files.set(name, p);
+  }
+  return p;
+};
+
+function distanceTo(point: THREE.Vector3, s: Segment): number {
+  const line = new THREE.Line3(new THREE.Vector3(...s.a), new THREE.Vector3(...s.b));
+  return line.closestPointToPoint(point, true, new THREE.Vector3()).distanceTo(point);
+}
+
+export interface Armor { dispose(): void }
+
+/** Deve ser chamado com o personagem em pose de repouso (`rest`: posições dos ossos em vrm.scene). */
+export async function equipArmor(
+  vrm: VRM,
+  rest: Map<VRMHumanBoneName, THREE.Matrix4>,
+  outfit: OutfitId
+): Promise<Armor> {
+  const set = SETS[outfit] ?? SETS.casual;
+  const make = (color: number) =>
+    new THREE.MeshStandardMaterial({
+      color, metalness: set.metal, roughness: set.rough, side: THREE.DoubleSide,
+      emissive: set.glow ?? 0x000000, emissiveIntensity: color === set.trim ? 0.9 : 0.12,
+    });
+  const base = make(set.base);
+  const trim = make(set.trim);
+  const added: THREE.Object3D[] = [];
+  const sources = await Promise.all(set.pieces.map(loadPiece));
+  const turn = new THREE.Matrix4().makeRotationY(Math.PI);
+  const up = new THREE.Vector3(0, 1, 0);
+
+  sources.forEach((source, index) => {
+    const name = set.pieces[index];
+    source.updateMatrixWorld(true);
+    source.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      // a "calça" da peça cobre a perna inteira e não dobra no joelho: a do modelo já basta
+      if (/trouser/i.test(`${mesh.name} ${mesh.parent?.name}`)) return;
+      const center = new THREE.Box3().setFromObject(mesh).getCenter(new THREE.Vector3()).applyMatrix4(turn);
+      // cintura, peito e capa são do tronco; o resto vai para o trecho mais próximo
+      let seg: Segment;
+      if (name.endsWith('_waist')) seg = segments[1];
+      else if (name.endsWith('_back') || (name.endsWith('_chest') && Math.abs(center.x) < 0.95)) seg = segments[0];
+      else {
+        // cada tipo de peça só pode ir para os ossos da sua região
+        const region = name.endsWith('_legs') ? /Leg$/ : name.endsWith('_feet') ? /Foot$/ : /Arm$/;
+        seg = segments
+          .filter((c) => region.test(c.bone))
+          .reduce((a, b) => (distanceTo(center, b) < distanceTo(center, a) ? b : a));
+      }
+      const from = rest.get(seg.bone);
+      const to = rest.get(seg.end) ?? rest.get(seg.bone);
+      if (!from || !to) return;
+      const a = new THREE.Vector3(...seg.a);
+      const armorDir = new THREE.Vector3(...seg.b).sub(a);
+      const v0 = new THREE.Vector3().setFromMatrixPosition(from);
+      const boneDir = new THREE.Vector3().setFromMatrixPosition(to).sub(v0);
+      if (boneDir.lengthSq() < 1e-6) boneDir.set(0, 0, -0.1);
+      // tronco e botas não giram com o osso: só acompanham a posição
+      const torso = seg === segments[0] || seg === segments[1] || seg.bone.endsWith('Foot');
+      const length = torso ? 0.2 : boneDir.length() / armorDir.length();
+      const fit = new THREE.Matrix4()
+        .makeTranslation(v0.x, v0.y, v0.z)
+        .multiply(new THREE.Matrix4().makeRotationFromQuaternion(
+          new THREE.Quaternion().setFromUnitVectors(up, torso ? up : boneDir.clone().normalize())))
+        .multiply(new THREE.Matrix4().makeScale(seg.girth, length, seg.depth))
+        .multiply(new THREE.Matrix4().makeRotationFromQuaternion(
+          new THREE.Quaternion().setFromUnitVectors(torso ? up : armorDir.clone().normalize(), up)))
+        .multiply(new THREE.Matrix4().makeTranslation(-a.x, -a.y, -a.z))
+        .multiply(turn)
+        .multiply(mesh.matrixWorld);
+      const bone = vrm.humanoid.getRawBoneNode(seg.bone);
+      if (!bone) return;
+      const metalName = (mesh.material as THREE.Material).name;
+      const part = new THREE.Mesh(mesh.geometry, /edge|trim|gold|accent/i.test(metalName) ? trim : base);
+      part.matrixAutoUpdate = false;
+      part.matrix.copy(from).invert().multiply(fit);
+      part.castShadow = true;
+      part.frustumCulled = false;
+      bone.add(part);
+      added.push(part);
+    });
+  });
+
+  return {
+    dispose() {
+      added.forEach((o) => o.removeFromParent());
+      base.dispose();
+      trim.dispose();
+    },
+  };
+}

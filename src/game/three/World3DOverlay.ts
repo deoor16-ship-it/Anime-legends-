@@ -4531,7 +4531,7 @@ export class World3DOverlayController {
     const rig = this.playerRig!;
     if (!this.animeHeroRequested) {
       this.animeHeroRequested = true;
-      AnimeCharacter.load('deoor.vrm', 1.85)
+      AnimeCharacter.load('deoor.glb', 1.85)
         .then((hero) => {
           if (this.disposed) return hero.dispose();
           this.animeHero = hero;
@@ -4573,6 +4573,7 @@ export class World3DOverlayController {
         return built;
       });
     }
+    void hero.wear(st.playerOutfitId).catch((e) => console.warn('Armadura indisponível:', e));
     hero.root.rotation.y = rig.root.rotation.y;
     hero.root.position.y = st.playerZ * PX_TO_3D;
     hero.update(st.playerAnimName, st.playerActionProgress, dt);
@@ -4586,7 +4587,7 @@ export class World3DOverlayController {
   ): void {
     if (!this.animeBosses.has(en.id)) {
       this.animeBosses.set(en.id, null);
-      AnimeCharacter.load('corrompido.vrm', 2.9)
+      AnimeCharacter.load('corrompido.glb', 2.9)
         .then((boss) => {
           if (this.disposed) return boss.dispose();
           const sword = buildWeapon3DModel('wpn_iron_blades', 'Espadas Duplas', undefined, 'held_right', 'Comum');

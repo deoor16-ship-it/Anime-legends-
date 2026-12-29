@@ -1,4 +1,6 @@
 # Créditos dos recursos 3D
-- deoor.vrm / corrompido.vrm: derivados de Sakurada Fumiriya e HairSample_Male (VRoid), marcados como CC0 nos metadados. Fonte: github.com/madjin/vrm-samples
+- deoor.glb / corrompido.glb: derivados de Sakurada Fumiriya e HairSample_Male (VRoid), marcados como CC0 nos metadados. Fonte: github.com/madjin/vrm-samples
 - anim/*.glb: CC0, Universal Animation Library (Quaternius), redirecionadas por KinemIQ. Fonte: github.com/Kinemiq/free-game-animations
 - @pixiv/three-vrm: licença MIT
+- npc/*.glb: derivados de modelos VRoid CC0 (mesma fonte de deoor/corrompido)
+- armor/*.glb: MIT, Holokat (github.com/holokat/game-assets), licença em armor/LICENSE-holokat-game-assets.txt
