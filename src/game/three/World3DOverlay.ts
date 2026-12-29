@@ -45,6 +45,7 @@ import {
 import { AnimeCharacter } from './AnimeCharacter';
 import { HIT_AT, WeaponFx } from './WeaponFx';
 import type { Gear } from './ArmorSystem';
+import { MONSTER_LOOKS, MonsterModel } from './MonsterModel';
 import { BladeTrail } from './BladeTrail';
 import { buildHeroWeapon, type HeroWeapon } from './HeroWeapons';
 import { createSpriteLabelTexture, World3DMaterialBank } from './World3DArchitecture';
@@ -4108,6 +4109,7 @@ export class World3DOverlayController {
       }
 
       if (en.kind === 'boss_guardian') this.syncAnimeBoss(en, node, anim, dt);
+      else if (MONSTER_LOOKS[en.kind]) this.syncMonster(en, node, anim, dt);
 
       node.hpBarGroup.visible = en.showBar && lodTier !== 'far';
       if (node.hpBarGroup.visible) {
@@ -4655,6 +4657,26 @@ export class World3DOverlayController {
     npc.update(moving ? 'walk' : 'idle', 0, dt);
   }
 
+  private monsters = new Map<THREE.Group, MonsterModel | null>();
+
+  private syncMonster(en: World3DEnemyRef, node: { group: THREE.Group; rig: Character3DRig }, anim: CharacterAnimState, dt: number): void {
+    if (!this.monsters.has(node.group)) {
+      this.monsters.set(node.group, null);
+      MonsterModel.create(en.kind)
+        .then((m) => {
+          if (this.disposed) return m.dispose();
+          this.monsters.set(node.group, m);
+        })
+        .catch((e) => console.warn(`Monstro 3D ${en.kind} indisponível:`, e));
+    }
+    const model = this.monsters.get(node.group);
+    if (!model) return;
+    if (model.root.parent !== node.group) node.group.add(model.root);
+    node.rig.root.visible = false;
+    model.root.rotation.y = node.rig.root.rotation.y;
+    model.update(anim, dt);
+  }
+
   private syncAnimeBoss(
     en: World3DEnemyRef,
     node: { group: THREE.Group; rig: Character3DRig },
@@ -4692,6 +4714,7 @@ export class World3DOverlayController {
     this.bladeTrails.forEach((b) => b.trail.dispose());
     this.animeNpcs.forEach((n) => n?.dispose());
     this.animeBosses.forEach((b) => b?.dispose());
+    this.monsters.forEach((m) => m?.dispose());
     this.animeHeroWeapons.forEach((w) => w.dispose());
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
