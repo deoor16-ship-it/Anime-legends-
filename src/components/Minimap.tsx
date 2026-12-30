@@ -448,7 +448,7 @@ export const Minimap: React.FC<MinimapProps> = ({ hud, onOpenFullMap }) => {
         data-testid="hud-minimap"
         title="Abrir Mapa de Eldoria [M]"
         aria-label="Minimapa de Eldoria — clique para abrir o mapa completo"
-        className="group relative h-[126px] w-[126px] sm:h-[158px] sm:w-[158px] rounded-full p-[4px] bg-gradient-to-br from-[#9cd9c8] via-[#599db4] to-[#c9a86c] shadow-[0_10px_28px_rgba(3,9,20,0.72),0_0_22px_rgba(92,196,204,0.28)] hover:scale-[1.03] transition-transform cursor-pointer"
+        className="group relative h-[126px] w-[126px] sm:h-[158px] sm:w-[158px] [@media(max-height:520px)]:!h-[96px] [@media(max-height:520px)]:!w-[96px] rounded-full p-[4px] bg-gradient-to-br from-[#9cd9c8] via-[#599db4] to-[#c9a86c] shadow-[0_10px_28px_rgba(3,9,20,0.72),0_0_22px_rgba(92,196,204,0.28)] hover:scale-[1.03] transition-transform cursor-pointer"
       >
         <div className="relative h-full w-full overflow-hidden rounded-full border border-[#142a3b] bg-[#163447]">
           <canvas

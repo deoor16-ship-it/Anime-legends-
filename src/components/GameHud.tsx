@@ -516,10 +516,11 @@ export const GameHud: React.FC<GameHudProps> = ({
                   Pular Prólogo
                 </button>
               </div>
-              <p className="text-[10px] text-slate-300 leading-snug mb-1.5">
+              <p className={`text-[10px] text-slate-300 leading-snug ${showTouchControls ? '' : 'mb-1.5'}`}>
                 Treine seus comandos contra <strong className="text-fuchsia-300">{hud.prologue.bossName}</strong>.
               </p>
-              <div className="grid grid-cols-2 gap-1 text-[10px]">
+              {/* no celular os botões já estão na tela: a lista de teclas só ocuparia espaço */}
+              {!showTouchControls && <div className="grid grid-cols-2 gap-1 text-[10px]">
                 {[
                   { key: 'attack', label: `[${formatKeyCodeLabel(kb.attack)}] Atacar`, done: hud.prologue.learnedSteps.attack },
                   { key: 'heavy', label: `[${formatKeyCodeLabel(kb.heavy)}] Ataque Forte`, done: hud.prologue.learnedSteps.heavy },
@@ -540,7 +541,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                     <span>{st.label}</span>
                   </div>
                 ))}
-              </div>
+              </div>}
             </div>
           )}
           {hud.notificationBanner && (

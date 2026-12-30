@@ -3780,7 +3780,7 @@ export class EldoriaScene extends Phaser.Scene {
 
     // Wake Deoor in Vila de Valdora with full HP & SP
     const valdoraX = 49 * TILE_SIZE + 16;
-    const valdoraY = 33 * TILE_SIZE + 16;
+    const valdoraY = 36 * TILE_SIZE + 16;
     this.player.setPosition(valdoraX, valdoraY).setVisible(true).clearTint();
     this.playerShadow?.setPosition(valdoraX, valdoraY + 2);
     this.invulnTimer = 1.6;
