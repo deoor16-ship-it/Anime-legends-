@@ -45,6 +45,7 @@ import { AnimeCharacter } from './AnimeCharacter';
 import { HIT_AT, WeaponFx } from './WeaponFx';
 import type { Gear } from './ArmorSystem';
 import { StandModel } from './StandModel';
+import { NatureBank } from './NatureModels';
 import { MONSTER_LOOKS, MonsterModel, type CreatureModel } from './MonsterModel';
 import { soundEngine, type StepSurface } from '../audio/SoundEngine';
 import { BladeTrail } from './BladeTrail';
@@ -3768,6 +3769,8 @@ export class World3DOverlayController {
             }
             const seed = i * 31 + Math.round(x * 7 + z * 13);
             let pure3D = false;
+            const natural = this.nature.attach(group, p.kind, seed, res.h3d);
+            if (natural) pure3D = true;
             if (ARCHITECTURAL_PROPS.has(p.kind) || FORTRESS_PROPS.has(p.kind)) {
               pure3D = this.materialBank.attachArchitecturalVolume(group, p.kind, res.w3d, res.h3d);
             }
@@ -3782,7 +3785,7 @@ export class World3DOverlayController {
               // o mundo é alto em relação às pessoas: muralhas, prédios e árvores
               if (FORTRESS_PROPS.has(p.kind)) group.scale.set(1, 1.75, 1);
               else if (ARCHITECTURAL_PROPS.has(p.kind)) group.scale.set(1.12, 1.5, 1.12);
-              else if (p.sway) group.scale.set(1.15, 1.4, 1.15);
+              else if (p.sway && !natural) group.scale.set(1.15, 1.4, 1.15);
             }
 
             this.overworldGroup.add(group);
@@ -4681,6 +4684,7 @@ export class World3DOverlayController {
     npc.update(moving ? 'walk' : 'idle', 0, dt);
   }
 
+  private nature = new NatureBank();
   private monsters = new Map<THREE.Group, CreatureModel | null>();
 
   private syncMonster(en: { kind: string }, node: { group: THREE.Group; rig: Character3DRig }, anim: CharacterAnimState, dt: number): void {
@@ -4742,6 +4746,7 @@ export class World3DOverlayController {
     this.animeNpcs.forEach((n) => n?.dispose());
     this.animeBosses.forEach((b) => b?.dispose());
     this.monsters.forEach((m) => m?.dispose());
+    this.nature.dispose();
     this.animeHeroWeapons.forEach((w) => w.dispose());
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
