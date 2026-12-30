@@ -335,6 +335,9 @@ export interface EldoriaSceneBridge {
   onScreenToWorldPx?: (clientX: number, clientY: number) => { x: number; y: number } | null;
 }
 
+/** Tempo do rolamento: o suficiente para o mergulho ser visto. */
+const ROLL_SECONDS = 0.62;
+
 export class EldoriaScene extends Phaser.Scene {
   private worldData!: EldoriaWorldData;
   private worldColliderIndex: WorldColliderIndex | null = null;
@@ -1887,7 +1890,7 @@ export class EldoriaScene extends Phaser.Scene {
     const actionDur = Math.max(0.18, this.actionAnimDuration);
     const actionProgress =
       this.rollTimer > 0
-        ? Math.max(0, Math.min(1, 1 - this.rollTimer / 0.36))
+        ? Math.max(0, Math.min(1, 1 - this.rollTimer / ROLL_SECONDS))
         : this.actionAnimTimer > 0
         ? Math.max(0, Math.min(1, 1 - this.actionAnimTimer / actionDur))
         : 0;
@@ -2152,8 +2155,9 @@ export class EldoriaScene extends Phaser.Scene {
 
     if (this.rollTimer > 0) {
       this.rollTimer -= dt;
-      const rollP = Math.max(0, Math.min(1, 1 - this.rollTimer / 0.36));
-      const spd = this.stats.moveSpeed * (3.15 - rollP * 1.15);
+      const rollP = Math.max(0, Math.min(1, 1 - this.rollTimer / ROLL_SECONDS));
+      // rolamento mais longo que antes, mesma distância percorrida
+      const spd = this.stats.moveSpeed * (3.15 - rollP * 1.15) * (0.36 / ROLL_SECONDS);
       this.moveEntityWithCollision(this.player, this.dodgeDir.x * spd * dt, this.dodgeDir.y * spd * dt, 10);
       if (Math.random() < 0.72) {
         this.spawnAfterimage(this.player.x, this.player.y, 0x38bdf8);
@@ -2421,11 +2425,11 @@ export class EldoriaScene extends Phaser.Scene {
     if (this.dodgeCooldown > 0 || this.rollTimer > 0 || this.dodgeTimer > 0) return;
     if (this.inPrologue) this.prologueSteps.roll = true;
     this.custom3DAnim = 'roll';
-    this.rollTimer = 0.36;
-    this.actionAnimTimer = 0.36;
-    this.actionAnimDuration = 0.36;
+    this.rollTimer = ROLL_SECONDS;
+    this.actionAnimTimer = ROLL_SECONDS;
+    this.actionAnimDuration = ROLL_SECONDS;
     this.dodgeCooldown = (this.stats.dodgeCooldownMs / 1000) * 1.05;
-    this.invulnTimer = 0.42;
+    this.invulnTimer = ROLL_SECONDS + 0.04;
     this.dodgeDir = this.getMoveDirectionOrFacing();
     this.facingVec = { ...this.dodgeDir };
     this.updateFacingFromVec(this.dodgeDir.x, this.dodgeDir.y);

@@ -7,3 +7,6 @@
 
 ## Animais e natureza
 Wolf, Cow, Deer, Fox e os modelos de models/nature são de Quaternius (quaternius.com), licença CC0 1.0.
+
+## Animações do herói
+Corrida, corrida com espada, arrancada e rolamento: Mixamo (Adobe), convertidas por tools/anim/convert_mixamo.mjs. Os FBX originais não são distribuídos.

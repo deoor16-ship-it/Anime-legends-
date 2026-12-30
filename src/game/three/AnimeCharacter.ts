@@ -16,7 +16,32 @@ const CLIPS = {
   roll: 'Dodge_roll', block: 'Block_with_the_sword', jump: 'Jump_in_the_air', hurt: 'Hit_to_the_chest', death: 'Death_fall_backwards',
   sprint: 'Run_sprint', takeoff: 'Jump_take_off', land: 'Jump_landing',
 } as const;
-type ClipKey = keyof typeof CLIPS;
+/** Corridas, arrancada e rolamento convertidos do Mixamo (tools/anim/convert_mixamo.mjs). Só o herói usa. */
+const MIXAMO = { run_free: 'run', run_sword: 'run_sword', start: 'start', dive: 'roll' } as const;
+type ClipKey = keyof typeof CLIPS | keyof typeof MIXAMO;
+const RUNS: ReadonlySet<ClipKey> = new Set<ClipKey>(['walk', 'run', 'sprint', 'run_free', 'run_sword']);
+const RANGED: ReadonlySet<string> = new Set(['Arco', 'Grimório', 'Cajado Arcano']);
+const START_SECONDS = 0.28;
+
+interface MixamoClip { duration: number; rot: Record<string, number[]>; hips: number[] }
+
+async function mixamoClip(name: string, vrm: VRM): Promise<THREE.AnimationClip> {
+  const data = JSON.parse(new TextDecoder().decode(await fetchOnce(`anim/mixamo/${name}.json`))) as MixamoClip;
+  const flip = vrm.meta.metaVersion === '0' ? -1 : 1;
+  const frames = data.hips.length;
+  const times = Array.from({ length: frames }, (_, i) => (data.duration * i) / (frames - 1));
+  const tracks: THREE.KeyframeTrack[] = [];
+  for (const [bone, values] of Object.entries(data.rot)) {
+    const node = vrm.humanoid.getNormalizedBoneNode(bone as VRMHumanBoneName);
+    if (!node) continue;
+    // componentes x e z trocam de sinal nos modelos VRM 0.x
+    tracks.push(new THREE.QuaternionKeyframeTrack(`${node.name}.quaternion`, times, values.map((v, i) => (i % 4 === 0 || i % 4 === 2 ? v * flip : v))));
+  }
+  const hips = vrm.humanoid.getNormalizedBoneNode('hips')!;
+  const restY = vrm.humanoid.normalizedRestPose.hips?.position?.[1] ?? hips.position.y;
+  tracks.push(new THREE.VectorKeyframeTrack(`${hips.name}.position`, times, data.hips.flatMap((y) => [0, y * restY, 0])));
+  return new THREE.AnimationClip(name, data.duration, tracks);
+}
 
 /** Como cada arma é carregada: direção da lâmina parado e onde a segunda mão segura o cabo (m). */
 const CARRY: Partial<Record<WeaponCategory, { aim: [number, number, number]; support?: number; raise?: boolean }>> = {
@@ -290,6 +315,8 @@ export class AnimeCharacter {
   private contacts = new Map<ClipKey, number[]>();
   private stepKey: ClipKey | null = null;
   private stepPhase = 0;
+  private startTimer = 0;
+  private wasStill = true;
   private carry: (typeof CARRY)[WeaponCategory];
   private mainGrip: THREE.Object3D | null = null;
   private landTimer = 0;
@@ -316,7 +343,7 @@ export class AnimeCharacter {
         action.clampWhenFinished = true;
       }
       this.actions.set(key, action);
-      if (key === 'walk' || key === 'run' || key === 'sprint') {
+      if (RUNS.has(key)) {
         this.stride.set(key, this.strideSpeed(action));
         this.contacts.set(key, this.footContacts(action));
       }
@@ -438,7 +465,7 @@ export class AnimeCharacter {
   /** Segunda mão no cabo das armas de duas mãos. */
   private supportHand(key: ClipKey): void {
     const offset = this.carry?.support;
-    if (offset === undefined || !this.mainGrip || key === 'roll' || key === 'death' || key === 'sprint') return;
+    if (offset === undefined || !this.mainGrip || key === 'roll' || key === 'dive' || key === 'death' || key === 'sprint') return;
     const bone = (n: VRMHumanBoneName) => this.vrm.humanoid.getRawBoneNode(n)!;
     this.mainGrip.updateWorldMatrix(true, false);
     const target = this.mainGrip.localToWorld(new THREE.Vector3(0, offset, 0));
@@ -528,9 +555,18 @@ export class AnimeCharacter {
     const rest = await loadGltf('anim/KinemIQ_Mannequin.glb');
     const clips = await Promise.all(
       (only ?? (Object.keys(CLIPS) as ClipKey[])).map(
-        async (k) => [k, retarget(await loadGltf(`anim/${CLIPS[k]}.glb`), rest, vrm)] as [ClipKey, THREE.AnimationClip]
+        async (k) => [k, retarget(await loadGltf(`anim/${CLIPS[k as keyof typeof CLIPS]}.glb`), rest, vrm)] as [ClipKey, THREE.AnimationClip]
       )
     );
+    if (!only) {
+      for (const [key, name] of Object.entries(MIXAMO) as Array<[keyof typeof MIXAMO, string]>) {
+        try {
+          clips.push([key, await mixamoClip(name, vrm)]);
+        } catch (e) {
+          console.warn(`Animação ${name} indisponível:`, e);
+        }
+      }
+    }
     return new AnimeCharacter(vrm, clips, height);
   }
 
@@ -586,6 +622,17 @@ export class AnimeCharacter {
       else if (this.speed > 0.25) key = 'walk';
       else key = this.landTimer > 0 && this.actions.has('land') ? 'land' : 'idle';
     }
+    // herói: corrida própria (com ou sem lâmina) e arrancada ao sair da parada
+    const running = key === 'run' || key === 'sprint';
+    if (running && this.wasStill && this.actions.has('start')) this.startTimer = START_SECONDS;
+    this.startTimer = running ? Math.max(0, this.startTimer - dt) : 0;
+    this.wasStill = locomotion && key === 'idle';
+    if (running) {
+      const armed = this.held.length > 0 && !RANGED.has(this.style ?? '');
+      const own: ClipKey = this.startTimer > 0 ? 'start' : armed ? 'run_sword' : 'run_free';
+      if (this.actions.has(own)) key = own;
+    }
+    if (anim === 'roll' && this.actions.has('dive')) key = 'dive'; // a esquiva curta segue com o rolamento antigo
     const isMove = this.style !== null && (anim.startsWith('atk') || anim === 'cast');
     const next = isMove ? this.combatAction(anim as MoveName) : (this.actions.get(key) ?? this.actions.get('idle')!);
     if (next !== this.current) {
@@ -593,23 +640,27 @@ export class AnimeCharacter {
       if (this.current) next.crossFadeFrom(this.current, isMove ? 0.06 : 0.14, false);
       this.current = next;
     }
-    const scrubbed = isMove || key === 'attack' || key === 'roll';
+    const rolling = key === 'roll' || key === 'dive';
+    const scrubbed = isMove || key === 'attack' || rolling || key === 'start';
     next.paused = scrubbed;
     const stride = this.stride.get(key);
     next.timeScale = stride ? THREE.MathUtils.clamp(this.speed / stride, 0.6, 1.9) : 1;
-    if (scrubbed) next.time = THREE.MathUtils.clamp(anim === 'windup' ? 0.22 : isMove && this.style ? retime(this.style, progress) : progress, 0, 0.999) * next.getClip().duration;
+    if (key === 'start') next.time = (1 - this.startTimer / START_SECONDS) * 0.7 * next.getClip().duration;
+    else if (scrubbed) next.time = THREE.MathUtils.clamp(anim === 'windup' ? 0.22 : isMove && this.style ? retime(this.style, progress) : progress, 0, 0.999) * next.getClip().duration;
     this.mixer.update(dt);
-    if (!isMove && key !== 'roll' && key !== 'death') {
-      this.straightenLegs();
+    const mocap = key === 'run_free' || key === 'run_sword' || key === 'start';
+    if (!isMove && !rolling && key !== 'death') {
+      // as capturas do Mixamo já têm as pernas certas
+      if (!mocap) this.straightenLegs();
       if (key !== 'attack') {
-        if (this.carry?.raise && key !== 'sprint') this.raiseArm();
+        if (this.carry?.raise && key !== 'sprint' && !mocap) this.raiseArm();
         this.alignGrip();
       }
     }
     this.closeHands();
     this.vrm.update(dt);
     this.supportHand(key);
-    if (this.onStep && (key === 'walk' || key === 'run' || key === 'sprint')) this.detectStep(key);
+    if (this.onStep && RUNS.has(key)) this.detectStep(key);
     else this.stepKey = null;
   }
 
