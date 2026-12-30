@@ -1,158 +1,13 @@
 import { DEFAULT_AUDIO_MIX, normalizeAudioMix } from '../../data/controlsConfig';
 import { AudioMixSettings, StandArchetypeId, WeaponCategory } from '../../types/game';
 import { TimingGrade } from '../combat/ComboSystem';
+import { AudioAssets, type PlayOptions } from './AudioAssets';
+import { BARKS, type BarkKind } from './barks';
+import { voiceIdFor, voiceSentences, type VoiceId } from './voiceKey';
 import { getWeaponDesignSpec, WeaponSoundSignature } from '../weapons/WeaponDesignSystem';
 
-export type BgmThemeId = 'village' | 'field' | 'night' | 'dungeon';
-
-interface BgmThemeScore {
-  bpm: number;
-  beatsPerBar: number;
-  leadStyle?: 'ocarina' | 'electric';
-  melodyHz: Array<number | null>; // 8th-note steps (2 per beat)
-  bassHz: Array<number | null>; // 8th-note steps
-  padChords: number[][]; // 1 chord per bar
-  drumPattern: Array<'kick' | 'rim' | null>; // 8th-note steps
-}
-
-const BGM_THEMES: Record<BgmThemeId, BgmThemeScore> = {
-  // Lively cheerful village festival waltz in D Major
-  village: {
-    bpm: 118,
-    beatsPerBar: 3,
-    leadStyle: 'ocarina',
-    melodyHz: [
-      587.33, 659.25, 739.99, 880.0, null, 783.99,
-      739.99, null, 880.0, 587.33, null, null,
-      659.25, 739.99, 783.99, 880.0, null, 659.25,
-      587.33, null, 493.88, 440.0, 587.33, null,
-      587.33, 739.99, 880.0, 987.77, null, 880.0,
-      739.99, null, 659.25, 587.33, 739.99, null,
-      493.88, 587.33, 659.25, 739.99, 880.0, 659.25,
-      587.33, null, 880.0, 1174.66, null, null,
-    ],
-    bassHz: [
-      146.83, 220.0, 293.66, 369.99, 293.66, 220.0,
-      196.0, 246.94, 293.66, 392.0, 293.66, 246.94,
-      164.81, 246.94, 329.63, 392.0, 329.63, 246.94,
-      110.0, 220.0, 277.18, 329.63, 277.18, 220.0,
-      146.83, 220.0, 293.66, 369.99, 293.66, 220.0,
-      123.47, 185.0, 246.94, 369.99, 246.94, 185.0,
-      196.0, 246.94, 293.66, 220.0, 277.18, 329.63,
-      146.83, 220.0, 293.66, 369.99, 293.66, 220.0,
-    ],
-    padChords: [
-      [293.66, 369.99, 440.0],
-      [196.0, 293.66, 392.0],
-      [329.63, 392.0, 493.88],
-      [220.0, 277.18, 329.63],
-      [293.66, 369.99, 440.0],
-      [246.94, 293.66, 369.99],
-      [196.0, 246.94, 329.63],
-      [293.66, 369.99, 440.0],
-    ],
-    drumPattern: ['kick', null, 'rim', 'kick', 'rim', null],
-  },
-
-  // Electrifying, upbeat 142 BPM Anime Action Adventure Anthem!
-  field: {
-    bpm: 142,
-    beatsPerBar: 4,
-    leadStyle: 'electric',
-    melodyHz: [
-      587.33, null, 659.25, 783.99, 880.0, null, 1046.5, null,
-      1174.66, null, 1046.5, 987.77, 880.0, null, 783.99, null,
-      659.25, 783.99, 880.0, null, 987.77, 880.0, 783.99, 659.25,
-      587.33, null, 440.0, 587.33, 880.0, null, 659.25, null,
-      698.46, null, 880.0, 1046.5, 1174.66, null, 1318.51, null,
-      1174.66, 1046.5, 880.0, 783.99, 880.0, null, 1046.5, null,
-      987.77, 880.0, 783.99, 659.25, 783.99, 880.0, 1046.5, 1174.66,
-      1318.51, null, 1174.66, null, 880.0, null, null, null,
-    ],
-    bassHz: [
-      146.83, 293.66, 146.83, 293.66, 146.83, 293.66, 220.0, 293.66,
-      130.81, 261.63, 130.81, 261.63, 196.0, 392.0, 196.0, 392.0,
-      164.81, 329.63, 164.81, 329.63, 110.0, 220.0, 130.81, 261.63,
-      146.83, 293.66, 220.0, 293.66, 146.83, 293.66, 220.0, 293.66,
-      174.61, 349.23, 174.61, 349.23, 130.81, 261.63, 130.81, 261.63,
-      146.83, 293.66, 146.83, 293.66, 196.0, 392.0, 196.0, 392.0,
-      174.61, 349.23, 164.81, 329.63, 146.83, 293.66, 130.81, 261.63,
-      110.0, 220.0, 164.81, 220.0, 146.83, 293.66, 220.0, 293.66,
-    ],
-    padChords: [
-      [293.66, 349.23, 440.0],
-      [261.63, 329.63, 392.0],
-      [329.63, 392.0, 493.88],
-      [293.66, 349.23, 440.0],
-      [349.23, 440.0, 523.25],
-      [293.66, 349.23, 440.0],
-      [349.23, 440.0, 329.63],
-      [293.66, 349.23, 440.0],
-    ],
-    drumPattern: ['kick', 'rim', 'kick', 'rim', 'kick', 'rim', 'kick', 'rim'],
-  },
-
-  // Tranquil Nocturnal Astral Moonlight
-  night: {
-    bpm: 84,
-    beatsPerBar: 4,
-    leadStyle: 'ocarina',
-    melodyHz: [
-      659.25, null, null, null, 783.99, null, 659.25, null,
-      587.33, null, null, null, 493.88, null, null, null,
-      523.25, null, 659.25, null, 783.99, null, null, null,
-      880.0, null, 783.99, null, 659.25, null, null, null,
-    ],
-    bassHz: [
-      164.81, null, 246.94, null, 329.63, null, 246.94, null,
-      146.83, null, 220.0, null, 293.66, null, 220.0, null,
-      130.81, null, 196.0, null, 261.63, null, 196.0, null,
-      110.0, null, 164.81, null, 220.0, null, 164.81, null,
-    ],
-    padChords: [
-      [329.63, 392.0, 493.88],
-      [293.66, 349.23, 440.0],
-      [261.63, 329.63, 392.0],
-      [220.0, 261.63, 329.63],
-    ],
-    drumPattern: [null, null, null, null, 'rim', null, null, null],
-  },
-
-  // High-energy 126 BPM Anime Boss / Dungeon Combat Ostinato
-  dungeon: {
-    bpm: 126,
-    beatsPerBar: 4,
-    leadStyle: 'electric',
-    melodyHz: [
-      440.0, 523.25, 659.25, null, 587.33, 523.25, 493.88, null,
-      440.0, null, 659.25, 587.33, 523.25, 493.88, 415.3, null,
-      440.0, 587.33, 659.25, null, 880.0, null, 783.99, 659.25,
-      698.46, 659.25, 587.33, 523.25, 659.25, null, 440.0, null,
-    ],
-    bassHz: [
-      110.0, 220.0, 110.0, 220.0, 110.0, 220.0, 164.81, 220.0,
-      103.83, 207.65, 103.83, 207.65, 103.83, 207.65, 164.81, 207.65,
-      146.83, 293.66, 130.81, 261.63, 146.83, 293.66, 164.81, 329.63,
-      110.0, 220.0, 164.81, 220.0, 110.0, 220.0, 164.81, 220.0,
-    ],
-    padChords: [
-      [220.0, 261.63, 329.63],
-      [207.65, 246.94, 329.63],
-      [293.66, 349.23, 440.0],
-      [220.0, 261.63, 329.63],
-    ],
-    drumPattern: ['kick', null, 'rim', 'kick', 'kick', 'rim', 'rim', 'kick'],
-  },
-};
-
-interface BgmChannel {
-  gainNode: GainNode;
-  theme: BgmThemeId;
-  step: number;
-  nextNoteTime: number;
-  active: boolean;
-  fadeOutAt: number | null;
-}
+export type BgmThemeId =
+  | 'menu' | 'village' | 'forest' | 'field' | 'night' | 'dungeon' | 'mystery' | 'combat' | 'boss' | 'emotional' | 'victory' | 'defeat';
 
 export type StepSurface = 'grass' | 'stone' | 'wood' | 'water' | 'sand' | 'snow';
 
@@ -161,18 +16,27 @@ class SoundEngine {
   private noiseBuffer: AudioBuffer | null = null;
   private masterGain: GainNode | null = null;
   private bgmMasterBus: GainNode | null = null;
-  private bgmChannels: [BgmChannel, BgmChannel] | null = null;
-  private activeChannelIdx: 0 | 1 = 0;
   private sfxBus: GainNode | null = null;
   private ambientBus: GainNode | null = null;
   private ambientFilter: BiquadFilterNode | null = null;
   private ambientSource: AudioBufferSourceNode | null = null;
   private ambientWeatherRain = 0;
-  private bgmTimer: number | null = null;
   private bgmTheme: BgmThemeId = 'field';
   private bgmDesired = false;
   public muted = false;
   private mix: AudioMixSettings = { ...DEFAULT_AUDIO_MIX };
+
+  private voiceBus: GainNode | null = null;
+  private stingUntil = 0;
+  private lastBark = new Map<string, number>();
+  private assets = new AudioAssets(
+    () =>
+      this.ctx && this.sfxBus && this.bgmMasterBus && this.ambientBus && this.voiceBus
+        ? { ctx: this.ctx, sfx: this.sfxBus, music: this.bgmMasterBus, ambient: this.ambientBus, voice: this.voiceBus }
+        : null,
+    (on) => this.duckMusic(on)
+  );
+  private assetsStarted = false;
 
   private ensureContext(): AudioContext | null {
     if (this.muted || this.mix.master <= 0.001) return null;
@@ -191,6 +55,11 @@ class SoundEngine {
       this.masterGain.gain.value = this.muted ? 0 : this.mix.master;
       this.masterGain.connect(this.ctx.destination);
     }
+    if (!this.voiceBus) {
+      this.voiceBus = this.ctx.createGain();
+      this.voiceBus.gain.value = this.mix.voice;
+      this.voiceBus.connect(this.masterGain!);
+    }
     if (!this.sfxBus) {
       this.sfxBus = this.ctx.createGain();
       this.sfxBus.gain.value = this.mix.sfx * 0.96;
@@ -205,33 +74,6 @@ class SoundEngine {
       this.ambientBus = this.ctx.createGain();
       this.ambientBus.gain.value = this.muted ? 0 : this.computeAmbientGain();
       this.ambientBus.connect(this.masterGain);
-    }
-    if (!this.bgmChannels) {
-      const g0 = this.ctx.createGain();
-      const g1 = this.ctx.createGain();
-      g0.gain.value = 1.0;
-      g1.gain.value = 0.0001;
-      g0.connect(this.bgmMasterBus);
-      g1.connect(this.bgmMasterBus);
-      this.bgmChannels = [
-        {
-          gainNode: g0,
-          theme: this.bgmTheme,
-          step: 0,
-          nextNoteTime: 0,
-          active: true,
-          fadeOutAt: null,
-        },
-        {
-          gainNode: g1,
-          theme: this.bgmTheme,
-          step: 0,
-          nextNoteTime: 0,
-          active: false,
-          fadeOutAt: null,
-        },
-      ];
-      this.activeChannelIdx = 0;
     }
     if (!this.noiseBuffer) {
       // Pre-allocate 1.5s pink-weighted broadband noise buffer for organic weapon whooshes & Foley
@@ -263,6 +105,13 @@ class SoundEngine {
       this.ambientFilter = filt;
     }
 
+    if (!this.assetsStarted) {
+      this.assetsStarted = true;
+      void this.assets.init().then(() => {
+        if (this.bgmDesired && !this.muted) this.assets.playMusic(this.bgmTheme);
+      });
+    }
+
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
@@ -287,6 +136,7 @@ class SoundEngine {
     if (this.bgmMasterBus) {
       this.bgmMasterBus.gain.setTargetAtTime(this.muted ? 0 : this.mix.music * 0.44, now, 0.08);
     }
+    this.voiceBus?.gain.setTargetAtTime(this.mix.voice, now, 0.05);
     if (this.ambientBus) {
       this.ambientBus.gain.setTargetAtTime(this.muted ? 0 : this.computeAmbientGain(), now, 0.12);
     }
@@ -331,6 +181,10 @@ class SoundEngine {
 
   /** Passo no chão, disparado quando o pé da animação toca o solo. */
   public playFootstep(surface: StepSurface, running: boolean): void {
+    if (this.ensureContext() && this.assets.play(`step_${surface}`, { gain: running ? 0.55 : 0.38, priority: 0 })) {
+      if (running && Math.random() < 0.3) this.assets.play('armor_move', { gain: 0.15, priority: 0 });
+      return;
+    }
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxBus) return;
     const [freq, q, length, gain] = {
@@ -347,254 +201,51 @@ class SoundEngine {
   public startBgm(theme?: BgmThemeId): void {
     if (theme) this.bgmTheme = theme;
     this.bgmDesired = true;
-    if (this.muted || typeof window === 'undefined') return;
-    const ctx = this.ensureContext();
-    if (!ctx || !this.bgmChannels) return;
-
-    const active = this.bgmChannels[this.activeChannelIdx];
-    active.theme = this.bgmTheme;
-    active.active = true;
-    active.fadeOutAt = null;
-    if (active.nextNoteTime < ctx.currentTime) {
-      active.nextNoteTime = ctx.currentTime + 0.08;
-    }
-    if (this.bgmTimer !== null) return;
-
-    const now = ctx.currentTime;
-    active.gainNode.gain.cancelScheduledValues(now);
-    active.gainNode.gain.setValueAtTime(0.001, now);
-    active.gainNode.gain.linearRampToValueAtTime(1.0, now + 0.9);
-    this.bgmTimer = window.setInterval(() => this.tickBgmScheduler(), 65);
+    if (this.muted || !this.ensureContext()) return;
+    this.assets.playMusic(this.bgmTheme);
   }
 
   public stopBgm(): void {
-    if (typeof window !== 'undefined' && this.bgmTimer !== null) {
-      window.clearInterval(this.bgmTimer);
-      this.bgmTimer = null;
-    }
+    this.assets.stopMusic();
   }
 
   public setBgmTheme(theme: BgmThemeId): void {
-    if (this.bgmTheme === theme) return;
+    // depois de um tema de vitória ou derrota, a música do lugar só volta quando ele termina
+    if (this.bgmTheme === theme || Date.now() < this.stingUntil) return;
     this.bgmTheme = theme;
-    if (!this.ctx || !this.bgmChannels || this.muted || this.ctx.state !== 'running') {
-      if (this.bgmChannels) {
-        this.bgmChannels[this.activeChannelIdx].theme = theme;
-        this.bgmChannels[this.activeChannelIdx].step = 0;
-      }
-      return;
-    }
-
-    const now = this.ctx.currentTime;
-    const outIdx = this.activeChannelIdx;
-    const inIdx: 0 | 1 = outIdx === 0 ? 1 : 0;
-    const outCh = this.bgmChannels[outIdx];
-    const inCh = this.bgmChannels[inIdx];
-
-    // Smoothly fade out previous musical bus over 1.6s
-    const curOutGain = Math.max(0.001, outCh.gainNode.gain.value);
-    outCh.gainNode.gain.cancelScheduledValues(now);
-    outCh.gainNode.gain.setValueAtTime(curOutGain, now);
-    outCh.gainNode.gain.linearRampToValueAtTime(0.0001, now + 1.6);
-    outCh.fadeOutAt = now + 1.65;
-
-    // Crossfade incoming musical bus in smoothly over 1.8s
-    inCh.theme = theme;
-    inCh.step = 0;
-    inCh.nextNoteTime = now + 0.06;
-    inCh.active = true;
-    inCh.fadeOutAt = null;
-    inCh.gainNode.gain.cancelScheduledValues(now);
-    inCh.gainNode.gain.setValueAtTime(0.0005, now);
-    inCh.gainNode.gain.linearRampToValueAtTime(1.0, now + 1.8);
-
-    this.activeChannelIdx = inIdx;
+    if (this.bgmDesired && !this.muted) this.assets.playMusic(theme);
   }
 
-  private tickBgmScheduler(): void {
-    if (this.muted || !this.ctx || !this.bgmChannels || this.ctx.state !== 'running') return;
-    const now = this.ctx.currentTime;
-    const lookAhead = 0.16;
-
-    for (const ch of this.bgmChannels) {
-      if (!ch.active) continue;
-      if (ch.fadeOutAt !== null && now >= ch.fadeOutAt) {
-        ch.active = false;
-        ch.fadeOutAt = null;
-        continue;
-      }
-      const score = BGM_THEMES[ch.theme];
-      const stepSec = 60 / score.bpm / 2;
-      if (ch.nextNoteTime < now - 0.35) {
-        ch.nextNoteTime = now + 0.04;
-      }
-      while (ch.nextNoteTime < now + lookAhead) {
-        this.scheduleBgmStep(this.ctx, ch.gainNode, score, ch.step, ch.nextNoteTime, stepSec);
-        ch.nextNoteTime += stepSec;
-        ch.step += 1;
-      }
-    }
+  public playSting(kind: 'victory' | 'defeat'): void {
+    if (this.muted || !this.ensureContext()) return;
+    this.stingUntil = Date.now() + 6500;
+    this.bgmTheme = kind;
+    this.assets.playMusic(kind, 0.3);
+    this.bark(kind, 'deoor', true);
   }
 
-  private scheduleBgmStep(
-    ctx: AudioContext,
-    bus: AudioNode,
-    score: BgmThemeScore,
-    step: number,
-    t: number,
-    stepSec: number
-  ): void {
-    const melIdx = step % score.melodyHz.length;
-    const melHz = score.melodyHz[melIdx];
-    const bassHz = score.bassHz[step % score.bassHz.length];
-    const stepsPerBar = score.beatsPerBar * 2;
+  public setListener(x: number, y: number, yaw: number): void {
+    this.assets.setListener(x, y, yaw);
+  }
 
-    // 1. Ocarina Expressive Lead (warm vibrato flute + subtle breath chiff + echoing tail)
-    if (melHz) {
-      // Measure sustain length across consecutive nulls
-      let sustainSteps = 1;
-      for (let k = 1; k < 6; k++) {
-        if (score.melodyHz[(melIdx + k) % score.melodyHz.length] === null) sustainSteps += 1;
-        else break;
-      }
-      const dur = Math.min(sustainSteps * stepSec * 0.94, 1.45);
+  public playSample(name: string, options?: PlayOptions): boolean {
+    return !!this.ensureContext() && this.assets.play(name, options);
+  }
 
-      const osc = ctx.createOscillator();
-      const body2 = ctx.createOscillator();
-      const lfo = ctx.createOscillator();
-      const lfoGain = ctx.createGain();
-      const env = ctx.createGain();
-      const lp = ctx.createBiquadFilter();
+  /** Água, fogo e outros sons presos a um lugar do mapa. */
+  public playEmitter(id: string, name: string, at: { x: number; y: number } | null, level: number): void {
+    if (this.ensureContext()) this.assets.loop(id, name, at, level);
+  }
 
-      osc.type = score.leadStyle === 'electric' ? 'sawtooth' : 'sine';
-      osc.frequency.setValueAtTime(melHz * 0.988, t);
-      osc.frequency.linearRampToValueAtTime(melHz, t + 0.024);
-
-      body2.type = score.leadStyle === 'electric' ? 'square' : 'triangle';
-      body2.frequency.setValueAtTime(score.leadStyle === 'electric' ? melHz * 0.5 : melHz * 2, t);
-      const b2Gain = ctx.createGain();
-      b2Gain.gain.value = score.leadStyle === 'electric' ? 0.14 : 0.08;
-
-      lfo.type = 'sine';
-      lfo.frequency.value = score.leadStyle === 'electric' ? 6.2 : 5.4;
-      lfoGain.gain.setValueAtTime(0, t);
-      lfoGain.gain.linearRampToValueAtTime(melHz * 0.0085, t + Math.min(0.2, dur * 0.55));
-      lfo.connect(lfoGain);
-      lfoGain.connect(osc.frequency);
-
-      lp.type = 'lowpass';
-      lp.frequency.value = score.leadStyle === 'electric' ? 3200 : 2100;
-
-      env.gain.setValueAtTime(0.001, t);
-      env.gain.linearRampToValueAtTime(score.leadStyle === 'electric' ? 0.12 : 0.16, t + 0.032);
-      env.gain.setValueAtTime(score.leadStyle === 'electric' ? 0.1 : 0.13, t + Math.max(0.05, dur * 0.72));
-      env.gain.exponentialRampToValueAtTime(0.001, t + dur);
-
-      osc.connect(lp);
-      body2.connect(b2Gain);
-      b2Gain.connect(lp);
-      lp.connect(env);
-      env.connect(bus);
-
-      // Subtle breath chiff puff on note onset
-      if (this.noiseBuffer) {
-        const bSrc = ctx.createBufferSource();
-        bSrc.buffer = this.noiseBuffer;
-        const bFilt = ctx.createBiquadFilter();
-        bFilt.type = 'bandpass';
-        bFilt.frequency.value = Math.min(2800, melHz * 2.1);
-        bFilt.Q.value = 4.2;
-        const bGain = ctx.createGain();
-        bGain.gain.setValueAtTime(0.018, t);
-        bGain.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
-        bSrc.connect(bFilt);
-        bFilt.connect(bGain);
-        bGain.connect(bus);
-        bSrc.start(t);
-        bSrc.stop(t + 0.06);
-      }
-
-      osc.start(t);
-      body2.start(t);
-      lfo.start(t);
-      osc.stop(t + dur + 0.02);
-      body2.stop(t + dur + 0.02);
-      lfo.stop(t + dur + 0.02);
-    }
-
-    // 2. Plucked Fantasy Harp / Lute Arpeggio
-    if (bassHz) {
-      const pluck = ctx.createOscillator();
-      const lp = ctx.createBiquadFilter();
-      const pGain = ctx.createGain();
-      pluck.type = 'triangle';
-      pluck.frequency.setValueAtTime(bassHz, t);
-
-      lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(1600, t);
-      lp.frequency.exponentialRampToValueAtTime(420, t + stepSec * 1.4);
-
-      pGain.gain.setValueAtTime(0.001, t);
-      pGain.gain.linearRampToValueAtTime(0.11, t + 0.01);
-      pGain.gain.exponentialRampToValueAtTime(0.001, t + stepSec * 1.55);
-
-      pluck.connect(lp);
-      lp.connect(pGain);
-      pGain.connect(bus);
-      pluck.start(t);
-      pluck.stop(t + stepSec * 1.6);
-    }
-
-    // 3. Warm Sustaining Fantasy String Pad (triggered at start of each bar)
-    if (step % stepsPerBar === 0) {
-      const barIdx = Math.floor(step / stepsPerBar) % score.padChords.length;
-      const chord = score.padChords[barIdx];
-      const barDur = stepsPerBar * stepSec;
-      for (const chHz of chord) {
-        const pad = ctx.createOscillator();
-        const pGain = ctx.createGain();
-        pad.type = 'sine';
-        pad.frequency.value = chHz;
-        pGain.gain.setValueAtTime(0.001, t);
-        pGain.gain.linearRampToValueAtTime(0.036, t + 0.18);
-        pGain.gain.exponentialRampToValueAtTime(0.001, t + barDur * 0.96);
-        pad.connect(pGain);
-        pGain.connect(bus);
-        pad.start(t);
-        pad.stop(t + barDur);
-      }
-    }
-
-    // 4. Subtle Soft Frame-Drum / Wood Percussion
-    const drum = score.drumPattern[step % score.drumPattern.length];
-    if (drum === 'kick') {
-      const kOsc = ctx.createOscillator();
-      const kGain = ctx.createGain();
-      kOsc.type = 'sine';
-      kOsc.frequency.setValueAtTime(105, t);
-      kOsc.frequency.exponentialRampToValueAtTime(46, t + 0.11);
-      kGain.gain.setValueAtTime(0.11, t);
-      kGain.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
-      kOsc.connect(kGain);
-      kGain.connect(bus);
-      kOsc.start(t);
-      kOsc.stop(t + 0.14);
-    } else if (drum === 'rim' && this.noiseBuffer) {
-      const rSrc = ctx.createBufferSource();
-      rSrc.buffer = this.noiseBuffer;
-      const rFilt = ctx.createBiquadFilter();
-      rFilt.type = 'bandpass';
-      rFilt.frequency.value = 1350;
-      rFilt.Q.value = 3.2;
-      const rGain = ctx.createGain();
-      rGain.gain.setValueAtTime(0.032, t);
-      rGain.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
-      rSrc.connect(rFilt);
-      rFilt.connect(rGain);
-      rGain.connect(bus);
-      rSrc.start(t);
-      rSrc.stop(t + 0.05);
-    }
+  /** Grito ou frase curta do personagem, com intervalo mínimo para não virar ruído. */
+  public bark(kind: BarkKind, voice: VoiceId = 'deoor', force = false, at?: { x: number; y: number }): void {
+    const list = BARKS[voice]?.[kind];
+    const now = Date.now();
+    const gap = kind === 'attack' || kind === 'jump' || kind === 'dodge' ? 2600 : 1400;
+    if (!list || (!force && (now - (this.lastBark.get(voice) ?? 0) < gap || (kind === 'attack' && Math.random() < 0.45)))) return;
+    if (!this.ensureContext()) return;
+    this.lastBark.set(voice, now);
+    this.assets.shout(voice, list[Math.floor(Math.random() * list.length)], 0.9, at);
   }
 
   private playSweptAirFoley(
@@ -717,6 +368,11 @@ class SoundEngine {
     comboStep = 0,
     isHeavy = false
   ): void {
+    if (this.ensureContext()) {
+      const swing = { Katana: 'swing_katana', 'Espadão': 'swing_heavy', 'Lança': 'swing_spear', 'Espadas Duplas': 'swing_dual', 'Lâminas Flamejantes': 'fire', Arco: 'bow', 'Cajado Arcano': 'magic', 'Grimório': 'book', 'Armas Espirituais': 'aura' }[category as string] ?? 'swing_light';
+      this.bark(isHeavy && comboStep >= 2 ? 'heavy' : 'attack');
+      if (this.assets.play(swing, { rate: 1 + comboStep * 0.05 - (isHeavy ? 0.08 : 0), gain: 0.8 })) return;
+    }
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxBus) return;
     const { sound } = getWeaponDesignSpec(weaponId, category);
@@ -877,6 +533,13 @@ class SoundEngine {
   }
 
   public playWeaponSpecial(weaponId: string, category: WeaponCategory): void {
+    this.bark('skill');
+    if (this.ensureContext()) {
+      const element = /flame|fire|ember|ruby|crimson|phoenix/i.test(weaponId) ? 'fire' : /frost|ice|prism|abyss/i.test(weaponId) ? 'ice' : /thunder|tempest|storm/i.test(weaponId) ? 'thunder' : 'magic';
+      this.assets.play('charge', { gain: 0.5 });
+      this.assets.play(element, { delay: 0.12, priority: 2 });
+      if (this.assets.play('boom', { delay: 0.2, gain: 0.6 })) return;
+    }
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxBus) return;
     const { sound } = getWeaponDesignSpec(weaponId, category);
@@ -906,6 +569,15 @@ class SoundEngine {
   }
 
   public playWeaponHit(weaponId: string, category: WeaponCategory, crit = false): void {
+    if (this.ensureContext()) {
+      const hit = category === 'Espadão' ? 'heavy_hit' : category === 'Cajado Arcano' || category === 'Grimório' ? 'magic' : category === 'Espada e Escudo' || category === 'Lança' ? 'armor_hit' : 'blade_hit';
+      if (this.assets.play(hit, { priority: 2 })) {
+        this.assets.play('flesh_hit', { gain: 0.6 });
+        if (crit) this.assets.play('crit', { gain: 0.55, priority: 2 });
+        if (category === 'Espadão') this.assets.play('ground', { gain: 0.45, delay: 0.04 });
+        return;
+      }
+    }
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxBus) return;
     const { sound } = getWeaponDesignSpec(weaponId, category);
@@ -987,6 +659,11 @@ class SoundEngine {
   }
 
   public playDodge(): void {
+    if (this.ensureContext()) {
+      this.bark('dodge');
+      this.assets.play('armor_move', { gain: 0.45 });
+      if (this.assets.play('cloth', { rate: 1.15 })) return;
+    }
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxBus) return;
     const now = ctx.currentTime;
@@ -1009,6 +686,11 @@ class SoundEngine {
   }
 
   public playHurt(): void {
+    this.bark('hurt');
+    if (this.ensureContext() && this.assets.play('armor_hit', { priority: 2 })) {
+      this.assets.play('flesh_hit', { priority: 2 });
+      return;
+    }
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxBus) return;
     const now = ctx.currentTime;
@@ -1027,6 +709,7 @@ class SoundEngine {
   }
 
   public playPickup(): void {
+    if (this.ensureContext() && this.assets.play('coins', { gain: 0.6 })) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxBus) return;
     const now = ctx.currentTime;
@@ -1046,6 +729,8 @@ class SoundEngine {
   }
 
   public playBossTelegraph(): void {
+    if (this.ensureContext()) this.assets.play('boss_roar', { priority: 2, gain: 0.8 });
+    this.bark('enemy', 'boss');
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxBus) return;
     const now = ctx.currentTime;
@@ -1099,26 +784,7 @@ class SoundEngine {
       });
     }
 
-    if (!this.muted && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(standName);
-        utter.lang = 'pt-BR';
-        const voices = window.speechSynthesis.getVoices?.() ?? [];
-        const preferred =
-          voices.find((v) => /pt/i.test(v.lang) && /natural|google|daniel|luciana|felipe/i.test(v.name)) ??
-          voices.find((v) => /pt/i.test(v.lang));
-        if (preferred) utter.voice = preferred;
-        utter.pitch = 0.96;
-        utter.rate = 0.96;
-        utter.volume = Math.max(0, Math.min(1, 0.38 * this.mix.master * this.mix.voice));
-        utter.onstart = () => this.duckMusic(true);
-      utter.onend = utter.onerror = () => this.duckMusic(false);
-      window.speechSynthesis.speak(utter);
-      } catch {
-        // Fallback gracefully if speechSynthesis is unavailable
-      }
-    }
+    this.bark('stand', 'deoor', true);
   }
 
   /** A música abaixa enquanto alguém fala. */
@@ -1129,6 +795,7 @@ class SoundEngine {
   }
 
   public stopVoiceSpeech(): void {
+    this.assets.stopSpeech();
     this.duckMusic(false);
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
@@ -1140,6 +807,11 @@ class SoundEngine {
   }
 
   public speakNpcDialogue(speaker: string, text: string): void {
+    if (!this.muted && this.ensureContext()) {
+      const voice = voiceIdFor(speaker);
+      if (voice === 'nucleo') this.assets.playMusic('emotional');
+      if (this.assets.speak(voice, voiceSentences(text))) return;
+    }
     const cleanText = text.replace(/[*_`#]/g, '').trim();
     if (!cleanText || this.muted || typeof window === 'undefined' || !('speechSynthesis' in window)) {
       return;
@@ -1201,6 +873,16 @@ class SoundEngine {
   }
 
   public playStandPower(archetypeId: StandArchetypeId, isUltimate = false): void {
+    if (this.ensureContext()) {
+      const element = ({ cronos: 'clash', tempestade: 'thunder', fenix: 'fire', abismo: 'ice', caos: 'boom', ordem: 'aura', vazio: 'zap', eclipse: 'aura', divino: 'aura' } as const)[archetypeId];
+      if (isUltimate) {
+        this.bark('ultimate');
+        this.assets.play('charge', { gain: 0.8 });
+        this.assets.play('boom', { delay: 0.45, priority: 2 });
+      }
+      this.assets.play('swing_heavy', { gain: 0.5 });
+      if (this.assets.play(element, { delay: isUltimate ? 0.4 : 0.05, priority: 2 })) return;
+    }
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxBus) return;
     const now = ctx.currentTime;
@@ -1268,6 +950,7 @@ class SoundEngine {
   }
 
   public playWaterSplash(heavy = false): void {
+    if (this.ensureContext() && this.assets.play('step_water', { gain: heavy ? 1 : 0.6 })) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxBus) return;
     const now = ctx.currentTime;

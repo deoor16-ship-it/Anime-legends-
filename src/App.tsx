@@ -142,6 +142,15 @@ export default function App() {
 
   const useFreeMouseLook = shouldUseFreeMouseLook(cameraMode, isAnyModalOpen, effectiveDeviceMode);
 
+  // Música do menu: o navegador só libera áudio depois do primeiro toque
+  useEffect(() => {
+    if (screen !== 'title') return;
+    const start = () => soundEngine.startBgm('menu');
+    start();
+    window.addEventListener('pointerdown', start, { once: true });
+    return () => window.removeEventListener('pointerdown', start);
+  }, [screen]);
+
   // Sync body state attribute
   useEffect(() => {
     document.body.dataset.state = screen;

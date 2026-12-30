@@ -1378,6 +1378,8 @@ export class EldoriaScene extends Phaser.Scene {
   }
 
   private getDesiredBgmTheme(): BgmThemeId {
+    if (this.bossNear) return 'boss';
+    if (this.combatMusicHold > 0) return 'combat';
     if (
       this.inDungeon ||
       this.activeInterior !== null ||
@@ -1387,11 +1389,17 @@ export class EldoriaScene extends Phaser.Scene {
     ) {
       return 'dungeon';
     }
+    if (/Ruínas|Cristais|Sombria|Santuário|Cripta|Abismo/.test(this.currentRegion)) {
+      return 'mystery';
+    }
     if (getTimePhase(this.dayCycleProgress) === 'Noite') {
       return 'night';
     }
     if (this.currentRegion === 'Vila de Valdora') {
       return 'village';
+    }
+    if (/Floresta|Bosque|Selva|Pântano/.test(this.currentRegion)) {
+      return 'forest';
     }
     return 'field';
   }
@@ -1766,6 +1774,7 @@ export class EldoriaScene extends Phaser.Scene {
     }
     this.updateStand(rawDt);
     this.updateEnemies(rawDt);
+    this.updateAudio(rawDt);
     this.updateLootDrops(rawDt);
     this.renderStatusEffectsVisuals(rawDt);
     this.updateProjectiles(rawDt);
@@ -2362,6 +2371,7 @@ export class EldoriaScene extends Phaser.Scene {
     this.custom3DAnim = null;
     this.isJumping = true;
     this.playerVz = 230;
+    soundEngine.bark('jump');
     this.invulnTimer = Math.max(this.invulnTimer, 0.22);
     this.player.play(`${this.currentDeoorTexKey}_jump_${this.facing}`);
     soundEngine.playDodge();
@@ -4398,7 +4408,14 @@ export class EldoriaScene extends Phaser.Scene {
     }
 
     if (e.hp <= 0) {
+      this.playEnemySound(e, true);
       this.handleEnemyKilled(e);
+      if (e.kind === 'boss_guardian' || e.kind === 'dungeon_flame_boss') {
+        soundEngine.bark('defeat', 'boss', true);
+        soundEngine.playSting('victory');
+      }
+    } else {
+      this.playEnemySound(e, false);
     }
   }
 
@@ -4751,6 +4768,63 @@ export class EldoriaScene extends Phaser.Scene {
     }
   }
 
+  private audioTimer = 0;
+  private combatMusicHold = 0;
+  private bossNear = false;
+  private alerted = new Set<string>();
+
+  /** Ouvinte, música de combate, gritos de alerta e sons presos ao cenário (~7x por segundo). */
+  private updateAudio(dt: number): void {
+    this.combatMusicHold = Math.max(0, this.combatMusicHold - dt);
+    this.audioTimer -= dt;
+    if (this.audioTimer > 0) return;
+    this.audioTimer = 0.15;
+    const { x, y } = this.player;
+    soundEngine.setListener(x, y, this.firstPersonYawRad);
+    this.bossNear = false;
+    for (const e of this.enemies) {
+      if (e.kind === 'training_dummy') continue;
+      const engaged = e.hp > 0 && e.sprite.active && (e.state === 'chase' || e.state === 'windup');
+      if (!engaged) {
+        this.alerted.delete(e.id);
+        continue;
+      }
+      const near = Math.hypot(e.sprite.x - x, e.sprite.y - y) < 420;
+      if (!near) continue;
+      const boss = e.kind === 'boss_guardian' || e.kind === 'dungeon_flame_boss';
+      if (boss) this.bossNear = true;
+      this.combatMusicHold = 4;
+      if (!this.alerted.has(e.id)) {
+        this.alerted.add(e.id);
+        const at = { x: e.sprite.x, y: e.sprite.y };
+        if (boss) soundEngine.bark('intro', 'boss', true);
+        else {
+          soundEngine.bark('enemy');
+          if (/wolf/.test(e.kind)) soundEngine.playSample('wolf_howl', { at, gain: 0.7 });
+        }
+      }
+    }
+    // fonte, forja e fogueiras: o volume segue a distância
+    const indoors = this.inDungeon || !!this.activeInterior;
+    const nearest = (list: Array<{ x: number; y: number }>) =>
+      indoors || !list.length ? null : list.reduce((a, b) => (Math.hypot(a.x - x, a.y - y) < Math.hypot(b.x - x, b.y - y) ? a : b));
+    const toPx = (s: { tx: number; ty: number }) => ({ x: s.tx * TILE_SIZE + 16, y: s.ty * TILE_SIZE + 16 });
+    soundEngine.playEmitter('water', 'loop_water', nearest(this.worldData.props.filter((p) => p.kind === 'fountain').map(toPx)), 0.5);
+    soundEngine.playEmitter('fire', 'loop_fire', nearest([
+      ...this.worldData.animatedSpots.filter((s) => s.kind === 'campfire').map(toPx),
+      ...this.worldData.props.filter((p) => p.kind === 'forge').map(toPx),
+    ]), 0.6);
+  }
+
+  private playEnemySound(e: ActiveEnemy, died: boolean): void {
+    const kind = String(e.kind);
+    const name = /slime/.test(kind) ? 'slime' : /goblin/.test(kind) ? (died ? 'goblin_die' : 'goblin_hurt')
+      : /wolf/.test(kind) ? 'wolf_hurt' : /boss/.test(kind) ? 'boss_roar' : /guardian|golem/.test(kind) ? 'golem_hurt'
+      : died ? 'monster_die' : 'golem_hurt';
+    if (/dummy/.test(kind) || (!died && Math.random() < 0.5)) return;
+    soundEngine.playSample(name, { at: { x: e.sprite.x, y: e.sprite.y }, gain: 0.75 });
+  }
+
   private updateEnemies(dt: number): void {
     for (const e of this.enemies) {
       if (e.state === 'dead') {
@@ -5029,6 +5103,7 @@ export class EldoriaScene extends Phaser.Scene {
     this.emitHud();
 
     if (this.progress.hp <= 0) {
+      soundEngine.playSting('defeat');
       if (this.inPrologue) {
         if (this.prologueEnding) return;
         this.prologueEnding = true;
