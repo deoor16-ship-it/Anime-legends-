@@ -26,6 +26,7 @@ export type CharacterAnimState =
   | 'atk_thrust'
   | 'dodge'
   | 'roll'
+  | 'block'
   | 'jump'
   | 'fall'
   | 'cast'

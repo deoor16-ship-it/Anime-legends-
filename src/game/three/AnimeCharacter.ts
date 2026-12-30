@@ -13,7 +13,7 @@ import { isLikelyMobile } from './PerformanceLodSystem';
 
 const CLIPS = {
   idle: 'Idle_relaxed', walk: 'Walk_forwards', run: 'Run_jog_forwards', attack: 'Sword_slash',
-  roll: 'Dodge_roll', jump: 'Jump_in_the_air', hurt: 'Hit_to_the_chest', death: 'Death_fall_backwards',
+  roll: 'Dodge_roll', block: 'Block_with_the_sword', jump: 'Jump_in_the_air', hurt: 'Hit_to_the_chest', death: 'Death_fall_backwards',
   sprint: 'Run_sprint', takeoff: 'Jump_take_off', land: 'Jump_landing',
 } as const;
 type ClipKey = keyof typeof CLIPS;
@@ -311,7 +311,7 @@ export class AnimeCharacter {
     this.mixer = new THREE.AnimationMixer(vrm.scene);
     for (const [key, clip] of clips) {
       const action = this.mixer.clipAction(clip);
-      if (key === 'death') {
+      if (key === 'death' || key === 'block') {
         action.setLoop(THREE.LoopOnce, 1);
         action.clampWhenFinished = true;
       }

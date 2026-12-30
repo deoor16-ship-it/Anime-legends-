@@ -60,6 +60,7 @@ interface GameHudProps {
       | 'heavy'
       | 'dodge'
       | 'roll'
+      | 'block'
       | 'jump'
       | 'special'
       | 'skill_1'
@@ -743,6 +744,14 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <div className="pointer-events-auto shrink-0 grid grid-cols-3 items-end gap-1.5">
                   <button
                     type="button"
+                    data-testid="btn-block"
+                    onPointerDown={() => onTouchAction('block')}
+                    className="col-start-1 row-start-2 h-9 w-9 rounded-full border-2 border-amber-300/80 bg-[#3a2a12]/90 text-[8px] font-bold text-amber-100"
+                  >
+                    Defender
+                  </button>
+                  <button
+                    type="button"
                     onPointerDown={() => onTouchAction('roll')}
                     className="h-9 w-9 rounded-full border-2 border-cyan-300/80 bg-[#172554]/90 text-[9px] font-bold text-cyan-100"
                   >
@@ -851,6 +860,12 @@ export const GameHud: React.FC<GameHudProps> = ({
                       label="Salto"
                       icon={<ChevronUp className="h-5 w-5 text-[#edf6fc]" />}
                       onClick={() => onTouchAction('jump')}
+                    />
+                    <DockSlot
+                      keyLabel="G"
+                      label="Defender"
+                      icon={<Shield className="h-4.5 w-4.5 text-[#edf6fc]" />}
+                      onClick={() => onTouchAction('block')}
                     />
                     <DockSlot
                       keyLabel={formatKeyCodeLabel(kb.roll)}

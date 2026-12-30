@@ -1225,6 +1225,10 @@ export class EldoriaScene extends Phaser.Scene {
       this.performDodge();
       return true;
     }
+    if (code === 'KeyG') {
+      this.performBlock();
+      return true;
+    }
     if (doesCodeMatchBinding(code, kb.roll)) {
       this.performRoll();
       return true;
@@ -1431,6 +1435,7 @@ export class EldoriaScene extends Phaser.Scene {
       | 'heavy'
       | 'dodge'
       | 'roll'
+      | 'block'
       | 'jump'
       | 'special'
       | 'skill_1'
@@ -1451,6 +1456,7 @@ export class EldoriaScene extends Phaser.Scene {
     else if (action === 'heavy') this.performHeavyAttack();
     else if (action === 'dodge') this.performDodge();
     else if (action === 'roll') this.performRoll();
+    else if (action === 'block') this.performBlock();
     else if (action === 'jump') this.performJump();
     else if (action === 'special') this.performWeaponSpecial();
     else if (action === 'skill_1') this.performClassActiveSkill(0);
@@ -1711,6 +1717,7 @@ export class EldoriaScene extends Phaser.Scene {
     this.virtualMove.y = 0;
     this.alerted.add(boss.id);
     soundEngine.setListener(boss.sprite.x, boss.sprite.y + 80, Math.PI);
+    soundEngine.setEcho(0.5);
     soundEngine.setBgmTheme('boss');
     soundEngine.playMonster('boss_guardian', 'alert', { x: boss.sprite.x, y: boss.sprite.y });
     this.bridge.onCutscene?.({ name: boss.name, place: title, line: '' });
@@ -2141,6 +2148,8 @@ export class EldoriaScene extends Phaser.Scene {
         .setDepth(this.player.y - 2);
     }
 
+    if (this.guardTimer > 0) this.guardTimer -= dt;
+
     if (this.rollTimer > 0) {
       this.rollTimer -= dt;
       const rollP = Math.max(0, Math.min(1, 1 - this.rollTimer / 0.36));
@@ -2389,6 +2398,23 @@ export class EldoriaScene extends Phaser.Scene {
     this.player.play(`${this.currentDeoorTexKey}_dodge_${this.facing}`);
     soundEngine.playDodge();
     this.spawnBurst(this.player.x, this.player.y, 0xe2e8f0, 6);
+  }
+
+  private guardTimer = 0;
+  private guardStarted = 0;
+  private guardReadyAt = 0;
+
+  /** Defesa: apara por completo no primeiro instante e reduz o dano enquanto a guarda está erguida. */
+  private performBlock(): void {
+    const now = this.time.now;
+    if (now < this.guardReadyAt || this.rollTimer > 0 || this.dodgeTimer > 0 || this.isJumping) return;
+    this.guardStarted = now;
+    this.guardTimer = 0.9;
+    this.guardReadyAt = now + 1300;
+    this.custom3DAnim = 'block';
+    this.actionAnimTimer = 0.9;
+    this.actionAnimDuration = 0.9;
+    soundEngine.playSample('armor_move', { gain: 0.7 });
   }
 
   private performRoll(): void {
@@ -4817,6 +4843,7 @@ export class EldoriaScene extends Phaser.Scene {
 
   /** Ouvinte, música de combate, gritos de alerta e sons presos ao cenário (~7x por segundo). */
   private updateAudio(dt: number): void {
+    soundEngine.setEcho(this.inDungeon ? 0.5 : this.activeInterior ? 0.18 : 0);
     this.combatMusicHold = Math.max(0, this.combatMusicHold - dt);
     this.audioTimer -= dt;
     if (this.audioTimer > 0) return;
@@ -5125,7 +5152,18 @@ export class EldoriaScene extends Phaser.Scene {
   private damagePlayer(rawDmg: number): void {
     if (this.invulnTimer > 0) return;
 
-    const mitigated = Math.max(3, Math.round(rawDmg - this.stats.defense * 0.45));
+    const guarding = this.guardTimer > 0 && this.custom3DAnim === 'block';
+    if (guarding && this.time.now - this.guardStarted < 280) {
+      this.invulnTimer = 0.4;
+      this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.3);
+      soundEngine.playSample('clash', { gain: 1, priority: 2 });
+      this.spawnBurst(this.player.x, this.player.y - 20, 0xfde047, 12);
+      this.spawnFloatingText(this.player.x, this.player.y - 26, 'APARADO!', '#fde047', true);
+      return;
+    }
+    if (guarding) soundEngine.playSample('block', { gain: 0.9, priority: 2 });
+    const full = Math.max(3, Math.round(rawDmg - this.stats.defense * 0.45));
+    const mitigated = guarding ? Math.max(1, Math.round(full * 0.3)) : full;
     this.progress.hp = Math.max(0, this.progress.hp - mitigated);
     this.invulnTimer = 0.55;
     this.playerHitFlash = 0.14;

@@ -237,6 +237,10 @@ class SoundEngine {
     return !!this.ensureContext() && this.assets.play(name, options);
   }
 
+  public setEcho(level: number): void {
+    if (this.ensureContext()) this.assets.setEcho(level);
+  }
+
   /** Água, fogo e outros sons presos a um lugar do mapa. */
   public playEmitter(id: string, name: string, at: { x: number; y: number } | null, level: number): void {
     if (this.ensureContext()) this.assets.loop(id, name, at, level);

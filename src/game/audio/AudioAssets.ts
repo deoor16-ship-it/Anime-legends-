@@ -47,6 +47,8 @@ export class AudioAssets {
   private music: { name: string; source: AudioBufferSourceNode; gain: GainNode } | null = null;
   private wantedMusic: string | null = null;
   private speech: { sources: AudioBufferSourceNode[]; token: number } = { sources: [], token: 0 };
+  private reverb: { input: GainNode } | null = null;
+  private echoLevel = 0;
   private loops = new Map<string, { gain: GainNode; pan: StereoPannerNode }>();
 
   constructor(private outputs: () => AudioOutputs | null, private onSpeaking: (on: boolean) => void) {}
@@ -104,6 +106,29 @@ export class AudioAssets {
     return pack.then((data) => data.slice(start, start + length));
   }
 
+  /** Acústica do lugar: 0 ao ar livre, mais alto em dungeons e cavernas. */
+  setEcho(level: number): void {
+    const out = this.outputs();
+    if (!out || level === this.echoLevel) return;
+    if (!this.reverb) {
+      // resposta de uma sala de pedra: ruído que decai, gerado na hora (sem arquivo)
+      const length = Math.floor(out.ctx.sampleRate * 1.6);
+      const impulse = out.ctx.createBuffer(2, length, out.ctx.sampleRate);
+      for (let c = 0; c < 2; c++) {
+        const data = impulse.getChannelData(c);
+        for (let i = 0; i < length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / length) ** 3.2;
+      }
+      const input = out.ctx.createGain();
+      const convolver = out.ctx.createConvolver();
+      convolver.buffer = impulse;
+      input.gain.value = 0;
+      input.connect(convolver).connect(out.sfx);
+      this.reverb = { input };
+    }
+    this.echoLevel = level;
+    this.reverb.input.gain.setTargetAtTime(level, out.ctx.currentTime, 0.3);
+  }
+
   setListener(x: number, y: number, yaw: number): void {
     this.listener = { x, y, yaw };
   }
@@ -147,6 +172,7 @@ export class AudioAssets {
     const panner = out.ctx.createStereoPanner();
     panner.pan.value = pan;
     source.connect(gain).connect(panner).connect(o.bus === 'ambient' ? out.ambient : out.sfx);
+    if (this.reverb && this.echoLevel > 0) panner.connect(this.reverb.input);
     const entry = { source, priority };
     this.playing.push(entry);
     source.onended = () => {
