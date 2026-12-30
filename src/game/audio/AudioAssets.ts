@@ -36,6 +36,9 @@ export class AudioAssets {
   private loading = new Map<string, Promise<AudioBuffer | null>>();
   private sfx: Record<string, number> = {};
   private voices = new Set<string>();
+  /** efeitos e falas vêm de um pacote cada: caminho -> [início, tamanho] */
+  private index: Record<string, [number, number]> = {};
+  private packs = new Map<string, Promise<ArrayBuffer>>();
   private tracks: Record<string, { start: number; end: number } | null> = {};
   private ready = false;
   private playing: Array<{ source: AudioBufferSourceNode; priority: number }> = [];
@@ -53,7 +56,10 @@ export class AudioAssets {
     if (typeof window === 'undefined') return;
     const json = async (p: string) => (await fetch(url(p))).json();
     try {
-      const [sfx, voices, tracks] = await Promise.all([json('sfx/manifest.json'), json('voice/manifest.json'), json('music/manifest.json')]);
+      const [sfx, voices, tracks, ...indexes] = await Promise.all(
+        ['sfx/manifest.json', 'voice/manifest.json', 'music/manifest.json', 'sfx/index.json', 'voice/index.json'].map(json)
+      );
+      this.index = Object.assign({}, ...indexes);
       this.sfx = sfx;
       this.voices = new Set(voices);
       this.tracks = tracks;
@@ -71,8 +77,7 @@ export class AudioAssets {
     if (p) return p;
     const out = this.outputs();
     if (!out) return Promise.resolve(null);
-    p = fetch(url(path))
-      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${path}: ${r.status}`))))
+    p = this.bytes(path)
       .then((data) => out.ctx.decodeAudioData(data))
       .catch((e) => (console.warn('Som indisponível:', e), null))
       .then((buffer) => {
@@ -82,6 +87,21 @@ export class AudioAssets {
       });
     this.loading.set(path, p);
     return p;
+  }
+
+  private bytes(path: string): Promise<ArrayBuffer> {
+    const fetchBytes = async (file: string) => {
+      const r = await fetch(url(file));
+      if (!r.ok) throw new Error(`${file}: ${r.status}`);
+      return r.arrayBuffer();
+    };
+    const entry = this.index[path];
+    if (!entry) return fetchBytes(path);
+    const file = `${path.split('/')[0]}/pack.mp3`;
+    let pack = this.packs.get(file);
+    if (!pack) this.packs.set(file, (pack = fetchBytes(file)));
+    const [start, length] = entry;
+    return pack.then((data) => data.slice(start, start + length));
   }
 
   setListener(x: number, y: number, yaw: number): void {
