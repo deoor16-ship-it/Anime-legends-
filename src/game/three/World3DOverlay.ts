@@ -45,6 +45,7 @@ import { AnimeCharacter } from './AnimeCharacter';
 import { HIT_AT, WeaponFx } from './WeaponFx';
 import type { Gear } from './ArmorSystem';
 import { StandModel } from './StandModel';
+import { GRASS_COLORS, tuftAt } from './GrassField';
 import { NatureBank } from './NatureModels';
 import { MONSTER_LOOKS, MonsterModel, type CreatureModel } from './MonsterModel';
 import { soundEngine, type StepSurface } from '../audio/SoundEngine';
@@ -414,7 +415,6 @@ export class World3DOverlayController {
   }> = [];
   private ambientFloraDummy = new THREE.Object3D();
   private ambientFloraColor = new THREE.Color();
-  private floraLastRegion = '';
 
   // Interior / Dungeon 3D Group
   private interiorGroup = new THREE.Group();
@@ -1012,8 +1012,8 @@ export class World3DOverlayController {
     trackWetArch(this.materialBank.redRoofMat);
     trackWetArch(this.materialBank.greenRoofMat);
 
-    // Stage 1: Lush camera-relative swaying meadow ferns, grass tufts & wildflower clusters (visible on ALL GPUs!)
-    const floraCount = this.isSoftwareGl ? 132 : 248;
+    // Relva ao redor do herói, fixa no mundo (ver GrassField)
+    const floraCount = this.isSoftwareGl ? 196 : 1024;
     const floraPos = new Float32Array([
       // 5 wide organic curved blades radiating outward for rich lush density
       -0.22, 0, 0, -0.02, 0, 0.04, -0.26, 0.56, 0.09,
@@ -2940,71 +2940,33 @@ export class World3DOverlayController {
       this.weatherParticles.visible = false;
     }
 
-    // Stage 1: Swaying camera-relative biome wildflowers, ferns, sakura petals & pebbles
+    // Relva fixa no chão ao redor do herói
     const floraVisible = !indoors && this.graphicsQuality !== 'low';
     this.ambientFloraInstanced.visible = floraVisible;
     if (floraVisible) {
-      const regChanged = this.floraLastRegion !== st.currentRegion;
-      if (regChanged) {
-        this.floraLastRegion = st.currentRegion;
-      }
       const tiles = st.worldData.tiles;
-      const baseX = Math.floor(this.smoothCamLook.x);
-      const baseZ = Math.floor(this.smoothCamLook.z);
-      const floraPalette =
-        st.currentRegion === 'Bosque de Bambu e Sakura'
-          ? [0xf9a8d4, 0x4ade80, 0xfbcfe8, 0x16a34a]
-          : st.currentRegion === 'Planície de Lavanda Estelar'
-            ? [0xc084fc, 0x818cf8, 0xf472b6, 0x4ade80]
-            : st.currentRegion === 'Cratera Ignis' || st.currentRegion === 'Santuário Magma'
-              ? [0xf97316, 0x57534e, 0xfbbf24, 0x44403c]
-              : st.currentRegion === 'Picos Glaciais' || st.currentRegion === 'Cidadela Glacial Norte'
-                ? [0xe0f2fe, 0xbae6fd, 0x7dd3fc, 0x94a3b8]
-                : st.currentRegion === 'Deserto de Solara' || st.currentRegion === 'Cânion Escarlate de Âmbar'
-                  ? [0xfde68a, 0xd97706, 0xa8a29e, 0xf59e0b]
-                  : st.currentRegion === 'Floresta Sombria' || st.currentRegion === 'Covil do Guardião'
-                    ? [0xa855f7, 0x14532d, 0x6366f1, 0x334155]
-                    : st.currentRegion === 'Gruta dos Cogumelos Luminescentes'
-                      ? [0x2dd4bf, 0x38bdf8, 0x67e8f9, 0x15803d]
-                      : [0x4ade80, 0xfde047, 0xf9a8d4, 0x22c55e];
-
-      const activeCount = this.ambientFloraInstanced.count;
-      const windAmp = st.weather === 'Tempestade' ? 0.28 : st.weather === 'Chuva' ? 0.19 : 0.11;
-      for (let i = 0; i < activeCount; i++) {
-        const s = this.ambientFloraSeeds[i];
-        const wx = baseX + s.ox;
-        const wz = baseZ + s.oz;
-        const t = tiles[Math.floor(wz)]?.[Math.floor(wx)];
-        if (
-          !t ||
-          t === 'water' ||
-          t === 'bridge' ||
-          t === 'cobble' ||
-          t === 'path' ||
-          t === 'lava'
-        ) {
-          this.ambientFloraDummy.scale.setScalar(0.0001);
-          this.ambientFloraDummy.position.set(wx, -5, wz);
-          this.ambientFloraDummy.updateMatrix();
-          this.ambientFloraInstanced.setMatrixAt(i, this.ambientFloraDummy.matrix);
+      const side = Math.floor(Math.sqrt(this.ambientFloraInstanced.count));
+      const windAmp = st.weather === 'Tempestade' ? 0.28 : st.weather === 'Chuva' ? 0.19 : 0.09;
+      const dummy = this.ambientFloraDummy;
+      for (let i = 0; i < this.ambientFloraInstanced.count; i++) {
+        const g = i < side * side ? tuftAt(i, side, this.smoothCamLook.x, this.smoothCamLook.z) : null;
+        const colors = g ? GRASS_COLORS[tiles[Math.floor(g.z)]?.[Math.floor(g.x)] ?? ''] : undefined;
+        if (!g || !colors) {
+          dummy.scale.setScalar(0);
+          dummy.updateMatrix();
+          this.ambientFloraInstanced.setMatrixAt(i, dummy.matrix);
           continue;
         }
-        const wy = computeTerrainReliefY(tiles, wx, wz);
-        const sway = Math.sin(nowSec * 2.1 + s.phase + wx * 0.4) * windAmp;
-        this.ambientFloraDummy.position.set(wx, wy, wz);
-        this.ambientFloraDummy.rotation.set(sway * 0.6, s.phase, sway);
-        this.ambientFloraDummy.scale.setScalar(s.scale);
-        this.ambientFloraDummy.updateMatrix();
-        this.ambientFloraInstanced.setMatrixAt(i, this.ambientFloraDummy.matrix);
-        if (regChanged) {
-          this.ambientFloraColor.setHex(floraPalette[s.kind % floraPalette.length]);
-          this.ambientFloraInstanced.setColorAt(i, this.ambientFloraColor);
-        }
+        const sway = Math.sin(nowSec * 2.1 + g.phase + g.x * 0.4) * windAmp;
+        dummy.position.set(g.x, computeTerrainReliefY(tiles, g.x, g.z), g.z);
+        dummy.rotation.set(sway * 0.6, g.rot, sway);
+        dummy.scale.setScalar(g.scale);
+        dummy.updateMatrix();
+        this.ambientFloraInstanced.setMatrixAt(i, dummy.matrix);
+        this.ambientFloraInstanced.setColorAt(i, this.ambientFloraColor.setHex(colors[g.flower ? 1 : 0]));
       }
       this.ambientFloraInstanced.instanceMatrix.needsUpdate = true;
-      if (regChanged && this.ambientFloraInstanced.instanceColor) {
-        this.ambientFloraInstanced.instanceColor.needsUpdate = true;
-      }
+      if (this.ambientFloraInstanced.instanceColor) this.ambientFloraInstanced.instanceColor.needsUpdate = true;
     }
 
     // Stage 5: Volumetric God-Ray Light Shafts (positioned inside camera view, clearly visible diagonal sunbeams!)
