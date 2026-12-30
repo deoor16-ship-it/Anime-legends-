@@ -23,10 +23,47 @@ export const NATURE_KINDS: Record<string, Variant> = {
   bush: { files: ['Bush_1', 'BushBerries_1'], palette: LEAF, scale: 0.9 },
 };
 
+/** Vertex colours with the photo rock grain projected from three sides (the models have no UVs). */
+function createRockMaterial() {
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+  let grain: THREE.Texture | null = null;
+  new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/rock_1k.webp`, (tex) => {
+    grain = tex;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uGrain = { value: tex };
+      shader.vertexShader = 'varying vec3 vRockPos;\nvarying vec3 vRockNormal;\n' + shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\n  vRockPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\n  vRockNormal = normalize(mat3(modelMatrix) * normal);'
+      );
+      shader.fragmentShader = 'uniform sampler2D uGrain;\nvarying vec3 vRockPos;\nvarying vec3 vRockNormal;\n' + shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+  {
+    vec3 w = pow(abs(vRockNormal), vec3(4.0));
+    w /= w.x + w.y + w.z;
+    vec3 g = texture2D(uGrain, vRockPos.zy * 0.6).rgb * w.x + texture2D(uGrain, vRockPos.xz * 0.6).rgb * w.y + texture2D(uGrain, vRockPos.xy * 0.6).rgb * w.z;
+    diffuseColor.rgb *= dot(g, vec3(0.299, 0.587, 0.114)) * 5.0;
+  }`
+      );
+    };
+    material.needsUpdate = true;
+  });
+  return {
+    material,
+    dispose() {
+      grain?.dispose();
+      material.dispose();
+    },
+  };
+}
+
 export class NatureBank {
   private loader = new GLTFLoader();
   private cache = new Map<string, Promise<{ geo: THREE.BufferGeometry; height: number }>>();
   private material = new THREE.MeshLambertMaterial({ vertexColors: true });
+  private rockMaterial = createRockMaterial();
   private disposed = false;
 
   private load(kind: string, file: string) {
@@ -74,7 +111,7 @@ export class NatureBank {
     this.load(kind, variant.files[pick % variant.files.length])
       .then(({ geo, height }) => {
         if (this.disposed) return;
-        const mesh = new THREE.Mesh(geo, this.material);
+        const mesh = new THREE.Mesh(geo, kind === 'rock' ? this.rockMaterial.material : this.material);
         // pequenas diferenças de tamanho e giro para não parecer copiado
         mesh.scale.setScalar(((spriteHeight * variant.scale) / height) * (0.86 + (pick % 7) * 0.045));
         mesh.rotation.y = (pick % 13) * 0.483;
@@ -89,6 +126,7 @@ export class NatureBank {
   dispose(): void {
     this.disposed = true;
     this.material.dispose();
+    this.rockMaterial.dispose();
     this.cache.forEach((p) => p.then(({ geo }) => geo.dispose()).catch(() => {}));
   }
 }

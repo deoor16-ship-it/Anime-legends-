@@ -1,3 +1,4 @@
+import { applySurfaceTextures, type SurfaceLook, type TextureTier } from './MedievalTextures';
 import * as THREE from 'three';
 import { createNoise2D } from 'simplex-noise';
 import { PropKind } from '../world/EldoriaMap';
@@ -2579,6 +2580,39 @@ export class World3DMaterialBank {
       group.add(treasureGlow);
     }
     return { group, lidPivot };
+  }
+
+  /** Replaces the painted stone, wood, roof and plaster with the medieval photo textures. */
+  public useMedievalTextures(tier: TextureTier, anisotropy: number): void {
+    const look = (
+      material: THREE.MeshStandardMaterial,
+      file: SurfaceLook['file'],
+      tint: [number, number, number],
+      repeat: [number, number] = [1, 1]
+    ): SurfaceLook => ({ material, file, tint, repeat });
+    applySurfaceTextures(
+      [
+        look(this.plasterTimberMat, 'plaster', [1.25, 1.12, 0.88]),
+        look(this.blueRoofMat, 'roof', [0.32, 0.6, 1.35], [2, 2]),
+        look(this.redRoofMat, 'roof', [1.35, 0.3, 0.22], [2, 2]),
+        look(this.greenRoofMat, 'roof', [0.3, 0.9, 0.45], [2, 2]),
+        look(this.stoneWallMat, 'blocks', [0.95, 0.95, 0.98]),
+        look(this.fortressStoneMat, 'castle', [1.15, 1.15, 1.2]),
+        look(this.fortressDarkStoneMat, 'castle', [0.7, 0.7, 0.8]),
+        look(this.darkDungeonWallMat, 'blocks', [0.25, 0.32, 0.55]),
+        look(this.magmaDungeonWallMat, 'blocks', [0.6, 0.22, 0.18]),
+        look(this.woodWallMat, 'wood', [1.5, 1.0, 0.65]),
+        look(this.woodTableMat, 'wood', [1.8, 1.2, 0.75]),
+        look(this.barkMat, 'bark', [1.2, 1.05, 0.9], [1, 2]),
+        look(this.palmBarkMat, 'bark', [1.6, 1.3, 0.95], [1, 3]),
+        look(this.rockStoneMat, 'rock', [1.1, 1.05, 1.05]),
+        look(this.mossStoneMat, 'cliff', [0.75, 1.15, 0.65]),
+        look(this.darkRockMat, 'rock', [0.5, 0.45, 0.5]),
+      ],
+      tier,
+      anisotropy,
+      this.textures
+    );
   }
 
   public dispose(): void {

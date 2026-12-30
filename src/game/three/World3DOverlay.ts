@@ -47,6 +47,7 @@ import type { Gear } from './ArmorSystem';
 import { StandModel } from './StandModel';
 import { GRASS_COLORS, tuftAt } from './GrassField';
 import { NatureBank } from './NatureModels';
+import { MedievalGround, type TextureTier } from './MedievalTextures';
 import { MONSTER_LOOKS, MonsterModel, type CreatureModel } from './MonsterModel';
 import { soundEngine, type StepSurface } from '../audio/SoundEngine';
 import { BladeTrail } from './BladeTrail';
@@ -368,6 +369,7 @@ export class World3DOverlayController {
   private syncState: World3DSyncState | null = null;
   private camDistScale = 1;
   private readonly isMobile = isLikelyMobile();
+  private medievalGround!: MedievalGround;
   /** Resolução dinâmica: reduz se o celular não der conta. */
   private frameAvg = 1 / 60;
   private frameAvgAcc = 0;
@@ -700,6 +702,11 @@ export class World3DOverlayController {
       foliageBump: this.surfaceBumps.foliageBump,
       waterBump: this.surfaceBumps.waterBump,
     });
+    const textureTier: TextureTier =
+      this.isMobile || this.isSoftwareGl || this.renderer.capabilities.maxTextureSize < 4096 ? '1k' : '2k';
+    const textureAniso = Math.min(this.isSoftwareGl ? 1 : 8, maxAniso);
+    this.medievalGround = new MedievalGround(textureTier, textureAniso);
+    this.materialBank.useMedievalTextures(textureTier, textureAniso);
 
     // Bottom-anchored unit upright plane: bottom sits at y = 0, top at y = 1
     this.unitPlaneGeo = new THREE.PlaneGeometry(1, 1);
@@ -1634,6 +1641,7 @@ export class World3DOverlayController {
       this.sharedGeos.push(geo);
       this.sharedMats.push(mat);
       this.groundChunkMats.push({ mat, baseRough: 0.88, baseMetal: 0.03 });
+      this.medievalGround.apply(mat, st.worldData.tiles);
 
       const mesh = new THREE.Mesh(geo, mat);
       mesh.receiveShadow = !this.isSoftwareGl;
@@ -4759,6 +4767,7 @@ export class World3DOverlayController {
     this.combatVfx.dispose();
     this.postFx.dispose();
     this.materialBank.dispose();
+    this.medievalGround.dispose();
     this.surfaceBumps.dispose();
     this.shadowTex.dispose();
     this.bumpTex.dispose();
