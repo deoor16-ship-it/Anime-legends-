@@ -287,7 +287,9 @@ export class AnimeCharacter {
   private speed = 0;
   /** Chamado quando um pé toca o chão andando ou correndo. */
   onStep: ((running: boolean) => void) | null = null;
-  private lowFoot: 'left' | 'right' = 'left';
+  private contacts = new Map<ClipKey, number[]>();
+  private stepKey: ClipKey | null = null;
+  private stepPhase = 0;
   private carry: (typeof CARRY)[WeaponCategory];
   private mainGrip: THREE.Object3D | null = null;
   private landTimer = 0;
@@ -314,7 +316,10 @@ export class AnimeCharacter {
         action.clampWhenFinished = true;
       }
       this.actions.set(key, action);
-      if (key === 'walk' || key === 'run' || key === 'sprint') this.stride.set(key, this.strideSpeed(action));
+      if (key === 'walk' || key === 'run' || key === 'sprint') {
+        this.stride.set(key, this.strideSpeed(action));
+        this.contacts.set(key, this.footContacts(action));
+      }
     }
   }
 
@@ -385,16 +390,38 @@ export class AnimeCharacter {
     }
   }
 
-  /** O pé mais baixo troca quando o outro pousa: é o momento do passo. */
-  private detectStep(running: boolean): void {
-    const height = (side: 'left' | 'right') =>
-      this.vrm.humanoid.getRawBoneNode(`${side}Foot`)!.getWorldPosition(new THREE.Vector3()).y;
-    const diff = height('left') - height('right');
-    const low = diff < -0.02 ? 'left' : diff > 0.02 ? 'right' : this.lowFoot;
-    if (low !== this.lowFoot) {
-      this.lowFoot = low;
-      this.onStep?.(running);
+  /** Instantes do ciclo (0..1) em que cada pé encosta no chão, medidos na própria animação. */
+  private footContacts(action: THREE.AnimationAction): number[] {
+    const times: number[] = [];
+    const v = new THREE.Vector3();
+    const steps = 90;
+    action.play();
+    for (const side of ['left', 'right'] as const) {
+      const foot = this.vrm.humanoid.getNormalizedBoneNode(`${side}Foot`)!;
+      const heights = Array.from({ length: steps }, (_, i) => {
+        action.time = (i / steps) * action.getClip().duration;
+        this.mixer.update(0);
+        this.root.updateMatrixWorld(true);
+        return this.vrm.scene.worldToLocal(foot.getWorldPosition(v)).y;
+      });
+      const min = Math.min(...heights);
+      const floor = min + (Math.max(...heights) - min) * 0.18;
+      const hit = heights.findIndex((h, i) => h <= floor && heights[(i + steps - 1) % steps] > floor);
+      if (hit >= 0) times.push(hit / steps);
     }
+    action.stop();
+    return times;
+  }
+
+  private detectStep(key: ClipKey): void {
+    const action = this.actions.get(key);
+    if (!action) return;
+    const phase = (action.time / action.getClip().duration) % 1;
+    const last = this.stepKey === key ? this.stepPhase : phase;
+    this.stepKey = key;
+    this.stepPhase = phase;
+    const crossed = (t: number) => (phase >= last ? t > last && t <= phase : t > last || t <= phase);
+    if (this.contacts.get(key)?.some(crossed)) this.onStep?.(key !== 'walk');
   }
 
   /** Armas longas: antebraço à frente do corpo, em guarda. */
@@ -582,7 +609,8 @@ export class AnimeCharacter {
     this.closeHands();
     this.vrm.update(dt);
     this.supportHand(key);
-    if (this.onStep && (key === 'walk' || key === 'run' || key === 'sprint')) this.detectStep(key !== 'walk');
+    if (this.onStep && (key === 'walk' || key === 'run' || key === 'sprint')) this.detectStep(key);
+    else this.stepKey = null;
   }
 
   dispose(): void {

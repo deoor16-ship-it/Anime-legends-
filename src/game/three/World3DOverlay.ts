@@ -245,6 +245,8 @@ export interface World3DSyncState {
   playerHasAmulet: boolean;
   playerHasSpeedBoots: boolean;
   playerFacingRad: number;
+  /** Câmera de cutscene: ponto filmado (px) e progresso 0..1. */
+  cinematic?: { x: number; y: number; p: number } | null;
   playerAnimName: CharacterAnimState;
   playerActionProgress: number;
   playerActionFlip: boolean;
@@ -3544,6 +3546,19 @@ export class World3DOverlayController {
       this.camera.position.copy(this.smoothCamPos);
     }
     this.camera.lookAt(this.smoothCamLook);
+    this.cineYaw = null;
+    if (st.cinematic) {
+      // gira e se aproxima do chefe, começando pelos pés e terminando no rosto
+      const { x, y, p } = st.cinematic;
+      const ease = p * p * (3 - 2 * p);
+      const cx = x * PX_TO_3D;
+      const cz = y * PX_TO_3D;
+      const angle = -0.9 + ease * 1.3;
+      this.cineYaw = angle * 0.6;
+      const dist = 7 - ease * 3.4;
+      this.camera.position.set(cx + Math.sin(angle) * dist, 0.6 + ease * 1.2, cz + Math.cos(angle) * dist);
+      this.camera.lookAt(cx, 0.55 + ease * 0.55, cz);
+    }
 
     // Distance-cull & lazily stream 12x12 ground, water & elevated bridge chunks around live camera target
     if (!hideOverworld) {
@@ -4681,6 +4696,8 @@ export class World3DOverlayController {
     model.update(anim, dt);
   }
 
+  private cineYaw: number | null = null;
+
   private syncAnimeBoss(
     en: World3DEnemyRef,
     node: { group: THREE.Group; rig: Character3DRig },
@@ -4707,7 +4724,8 @@ export class World3DOverlayController {
     if (!boss) return;
     if (boss.root.parent !== node.group) node.group.add(boss.root);
     node.rig.root.visible = false;
-    boss.root.rotation.y = node.rig.root.rotation.y;
+    // na apresentação o chefe encara a câmera
+    boss.root.rotation.y = this.cineYaw ?? node.rig.root.rotation.y;
     boss.update(anim, anim === 'recover' ? 1 : 0.22, dt);
   }
 

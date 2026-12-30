@@ -216,6 +216,11 @@ class SoundEngine {
     if (this.bgmDesired && !this.muted) this.assets.playMusic(theme);
   }
 
+  /** Uma fala específica, agora (cutscenes). */
+  public say(voice: VoiceId, sentence: string): void {
+    if (this.ensureContext()) this.assets.shout(voice, sentence);
+  }
+
   public playSting(kind: 'victory' | 'defeat'): void {
     if (this.muted || !this.ensureContext()) return;
     this.stingUntil = Date.now() + 6500;
@@ -241,7 +246,7 @@ class SoundEngine {
   public bark(kind: BarkKind, voice: VoiceId = 'deoor', force = false, at?: { x: number; y: number }): void {
     const list = BARKS[voice]?.[kind];
     const now = Date.now();
-    const gap = kind === 'attack' || kind === 'jump' || kind === 'dodge' ? 2600 : 1400;
+    const gap = kind === 'attack' ? 2600 : 1400;
     if (!list || (!force && (now - (this.lastBark.get(voice) ?? 0) < gap || (kind === 'attack' && Math.random() < 0.45)))) return;
     if (!this.ensureContext()) return;
     this.lastBark.set(voice, now);
@@ -658,27 +663,24 @@ class SoundEngine {
     this.playWeaponHit('wpn_dual_ruptura', 'Espadas Duplas', crit);
   }
 
+  /** Rolamento: só o som do corpo e da roupa, sem voz. */
   public playDodge(): void {
+    if (this.ensureContext()) this.assets.play('move_roll', { gain: 0.8 });
+  }
+
+  public playJump(): void {
+    if (this.ensureContext()) this.assets.play('move_jump', { gain: 0.7 });
+  }
+
+  public playLand(): void {
+    if (this.ensureContext()) this.assets.play('move_land', { gain: 0.8 });
+  }
+
+  /** Voz própria de cada tipo de monstro. */
+  public playMonster(kind: string, moment: 'alert' | 'attack' | 'hurt' | 'die', at: { x: number; y: number }, pitch = 1): void {
     if (this.ensureContext()) {
-      this.bark('dodge');
-      this.assets.play('armor_move', { gain: 0.45 });
-      if (this.assets.play('cloth', { rate: 1.15 })) return;
+      this.assets.play(`mon_${kind === 'dungeon_flame_boss' ? 'boss_guardian' : kind}_${moment}`, { at, rate: pitch, gain: moment === 'die' ? 0.9 : 0.7, priority: kind.startsWith('boss') ? 2 : 1 });
     }
-    const ctx = this.ensureContext();
-    if (!ctx || !this.sfxBus) return;
-    const now = ctx.currentTime;
-    this.playSweptAirFoley(ctx, now, 0.12, 650, 2100, 1.6, 0.14);
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(220, now);
-    osc.frequency.exponentialRampToValueAtTime(490, now + 0.11);
-    gain.gain.setValueAtTime(0.06, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-    osc.connect(gain);
-    gain.connect(this.sfxBus);
-    osc.start(now);
-    osc.stop(now + 0.13);
   }
 
   public playMagic(): void {

@@ -328,6 +328,7 @@ export interface EldoriaSceneBridge {
   onOpenDialogue: (npcId: NpcId) => void;
   onProgressMutated: (progress: PlayerProgressState, x: number, y: number) => void;
   onGameOver: (victory: boolean, summary: { level: number; kills: number; coins: number; bossHpPct: number }) => void;
+  onCutscene?: (info: { name: string; place: string; line: string } | null) => void;
   onStandSummon?: (standName: string, ultimateName: string, color: number) => void;
   onWorld3DSync?: (state: World3DSyncState) => void;
   onWorld3DSlash?: (x: number, y: number, angle: number, color: number, scale: number) => void;
@@ -1699,7 +1700,47 @@ export class EldoriaScene extends Phaser.Scene {
     }
   }
 
+  private cutscene: { t: number; dur: number; x: number; y: number; line: number } | null = null;
+
+  /** Apresentação do chefe ao entrar na dungeon: o jogo para e a câmera gira em volta dele. */
+  private startBossCutscene(boss: ActiveEnemy, title: string): void {
+    this.cutscene = { t: 0, dur: 7, x: boss.sprite.x, y: boss.sprite.y, line: 0 };
+    this.isSimulationPaused = true;
+    this.keysPressed.clear();
+    this.virtualMove.x = 0;
+    this.virtualMove.y = 0;
+    this.alerted.add(boss.id);
+    soundEngine.setListener(boss.sprite.x, boss.sprite.y + 80, Math.PI);
+    soundEngine.setBgmTheme('boss');
+    soundEngine.playMonster('boss_guardian', 'alert', { x: boss.sprite.x, y: boss.sprite.y });
+    this.bridge.onCutscene?.({ name: boss.name, place: title, line: '' });
+    this.emitWorld3DSync();
+  }
+
+  private tickCutscene(dt: number): void {
+    const c = this.cutscene!;
+    c.t += dt;
+    const lines = ['Você ousa me desafiar?', 'Este mundo pertence ao Vazio.'];
+    if (c.line < lines.length && c.t > 1.4 + c.line * 2.6) {
+      const boss = this.enemies.find((e) => (e.kind === 'boss_guardian' || e.kind === 'dungeon_flame_boss') && e.hp > 0);
+      soundEngine.say('boss', lines[c.line]);
+      this.bridge.onCutscene?.({ name: boss?.name ?? 'Guardião', place: this.activeLayout?.title ?? '', line: lines[c.line] });
+      c.line++;
+    }
+    this.emitWorld3DSync();
+    if (c.t >= c.dur) this.endCutscene();
+  }
+
+  public endCutscene(): void {
+    if (!this.cutscene) return;
+    this.cutscene = null;
+    this.isSimulationPaused = false;
+    this.bossNear = true;
+    this.bridge.onCutscene?.(null);
+  }
+
   public update(_time: number, delta: number): void {
+    if (this.player && this.cutscene) return this.tickCutscene(Math.min(delta / 1000, 0.05));
     if (!this.player || this.isSimulationPaused) return;
 
     const rawDt = Math.min(delta / 1000, 0.05);
@@ -1865,6 +1906,7 @@ export class EldoriaScene extends Phaser.Scene {
       firstPersonYawRad: this.firstPersonYawRad,
       firstPersonPitchRad: this.firstPersonPitchRad,
       inDungeon: this.inDungeon,
+      cinematic: this.cutscene ? { x: this.cutscene.x, y: this.cutscene.y, p: this.cutscene.t / this.cutscene.dur } : null,
       inInterior: Boolean(this.activeInterior),
       player: this.player,
       playerZ: this.playerZ,
@@ -2082,6 +2124,7 @@ export class EldoriaScene extends Phaser.Scene {
         const ltx = Math.floor(this.player.x / TILE_SIZE);
         const lty = Math.floor(this.player.y / TILE_SIZE);
         const landedWater = !this.inDungeon && !this.activeInterior && this.worldData.tiles[lty]?.[ltx] === 'water';
+        if (!landedWater) soundEngine.playLand();
         if (landedWater) {
           soundEngine.playWaterSplash(true);
           this.spawnBurst(this.player.x, this.player.y, 0xbae6fd, 8);
@@ -2371,10 +2414,9 @@ export class EldoriaScene extends Phaser.Scene {
     this.custom3DAnim = null;
     this.isJumping = true;
     this.playerVz = 230;
-    soundEngine.bark('jump');
     this.invulnTimer = Math.max(this.invulnTimer, 0.22);
     this.player.play(`${this.currentDeoorTexKey}_jump_${this.facing}`);
-    soundEngine.playDodge();
+    soundEngine.playJump();
     this.spawnBurst(this.player.x, this.player.y, 0xf8fafc, 5);
   }
 
@@ -4796,12 +4838,7 @@ export class EldoriaScene extends Phaser.Scene {
       this.combatMusicHold = 4;
       if (!this.alerted.has(e.id)) {
         this.alerted.add(e.id);
-        const at = { x: e.sprite.x, y: e.sprite.y };
-        if (boss) soundEngine.bark('intro', 'boss', true);
-        else {
-          soundEngine.bark('enemy');
-          if (/wolf/.test(e.kind)) soundEngine.playSample('wolf_howl', { at, gain: 0.7 });
-        }
+        soundEngine.playMonster(e.kind, 'alert', { x: e.sprite.x, y: e.sprite.y });
       }
     }
     // fonte, forja e fogueiras: o volume segue a distância
@@ -4817,12 +4854,8 @@ export class EldoriaScene extends Phaser.Scene {
   }
 
   private playEnemySound(e: ActiveEnemy, died: boolean): void {
-    const kind = String(e.kind);
-    const name = /slime/.test(kind) ? 'slime' : /goblin/.test(kind) ? (died ? 'goblin_die' : 'goblin_hurt')
-      : /wolf/.test(kind) ? 'wolf_hurt' : /boss/.test(kind) ? 'boss_roar' : /guardian|golem/.test(kind) ? 'golem_hurt'
-      : died ? 'monster_die' : 'golem_hurt';
-    if (/dummy/.test(kind) || (!died && Math.random() < 0.5)) return;
-    soundEngine.playSample(name, { at: { x: e.sprite.x, y: e.sprite.y }, gain: 0.75 });
+    if (e.kind === 'training_dummy' || (!died && Math.random() < 0.4)) return;
+    soundEngine.playMonster(e.kind, died ? 'die' : 'hurt', { x: e.sprite.x, y: e.sprite.y });
   }
 
   private updateEnemies(dt: number): void {
@@ -5017,6 +5050,7 @@ export class EldoriaScene extends Phaser.Scene {
   }
 
   private startEnemyWindup(e: ActiveEnemy, duration: number, dx: number, dy: number): void {
+    soundEngine.playMonster(e.kind, 'attack', { x: e.sprite.x, y: e.sprite.y });
     e.state = 'windup';
     e.stateTimer = duration;
     const len = Math.hypot(dx, dy) || 1;
@@ -5744,6 +5778,8 @@ export class EldoriaScene extends Phaser.Scene {
     this.cameras.main.centerOn(layout.originPxX + roomW / 2, layout.originPxY + roomH / 2);
     this.showBanner(`${layout.title} — ${layout.subtitle}`);
     this.emitHud();
+    const boss = this.enemies.find((e) => (e.kind === 'boss_guardian' || e.kind === 'dungeon_flame_boss') && e.hp > 0 && layout.enemies.some((d) => d.id === e.id));
+    if (boss) this.startBossCutscene(boss, layout.title);
   }
 
   private exitInterior(): void {

@@ -66,6 +66,7 @@ import {
 } from './types/game';
 
 export default function App() {
+  const [cutscene, setCutscene] = useState<{ name: string; place: string; line: string } | null>(null);
   const [screen, setScreen] = useState<GameScreenState>('title');
   const [existingSave, setExistingSave] = useState<SaveGameData | null>(() => loadGame());
   const [settings, setSettings] = useState<GameSettings>(() => loadGame()?.settings ?? DEFAULT_SETTINGS);
@@ -416,6 +417,7 @@ export default function App() {
               document.body.dataset.state = 'gameover';
               setOutcome({ victory, summary });
             },
+            onCutscene: (info) => setCutscene(info),
             onStandSummon: (standName, ultimateName, color) => {
               if (standCutInTimerRef.current) {
                 window.clearTimeout(standCutInTimerRef.current);
@@ -853,7 +855,7 @@ export default function App() {
       )}
 
       {/* Active Gameplay HUD */}
-      {screen !== 'title' && screen !== 'loading' && hud && (
+      {screen !== 'title' && screen !== 'loading' && hud && !cutscene && (
         <GameHud
           hud={hud}
           muted={settings.muted}
@@ -878,6 +880,29 @@ export default function App() {
           onVirtualMove={(vx, vy) => sceneRef.current?.setVirtualMove(vx, vy)}
           onTouchAction={(action) => sceneRef.current?.triggerTouchAction(action)}
         />
+      )}
+
+      {/* Apresentação do chefe: faixas de cinema, nome e fala */}
+      {screen === 'playing' && cutscene && (
+        <div className="absolute inset-0 z-50 flex flex-col justify-between" data-testid="boss-cutscene">
+          <div className="h-[11%] bg-black flex items-center justify-end px-4">
+            <button
+              type="button"
+              onClick={() => sceneRef.current?.endCutscene()}
+              className="rounded border border-white/40 px-4 py-1.5 text-xs text-white cursor-pointer"
+            >
+              Pular
+            </button>
+          </div>
+          <div>
+            <div className="px-6 pb-3 text-center [text-shadow:0_2px_8px_#000]">
+              <p className="text-xs tracking-[0.3em] uppercase text-amber-200">{cutscene.place}</p>
+              <h2 className="text-3xl md:text-5xl font-bold text-white">{cutscene.name}</h2>
+              <p className="mt-2 min-h-6 text-base italic text-white">{cutscene.line}</p>
+            </div>
+            <div className="h-[11vh] bg-black" />
+          </div>
+        </div>
       )}
 
       {/* JoJo-style Stand Summon Cut-In */}
