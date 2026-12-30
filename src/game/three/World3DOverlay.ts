@@ -45,7 +45,7 @@ import { AnimeCharacter } from './AnimeCharacter';
 import { HIT_AT, WeaponFx } from './WeaponFx';
 import type { Gear } from './ArmorSystem';
 import { StandModel } from './StandModel';
-import { MONSTER_LOOKS, MonsterModel } from './MonsterModel';
+import { MONSTER_LOOKS, MonsterModel, type CreatureModel } from './MonsterModel';
 import { soundEngine, type StepSurface } from '../audio/SoundEngine';
 import { BladeTrail } from './BladeTrail';
 import { buildHeroWeapon, type HeroWeapon } from './HeroWeapons';
@@ -4006,6 +4006,10 @@ export class World3DOverlayController {
         nowSec
       );
       if (a.kind !== 'cow' && a.kind !== 'chicken') this.syncAnimeNpc(node, a.kind, a.isMoving, dt);
+      else {
+        node.rig.root.visible = false;
+        this.syncMonster(a, node, a.isMoving ? 'walk' : 'idle', dt);
+      }
       node.heldLantern.visible = a.lanternVisible;
       if (a.lanternVisible) {
         node.heldLantern.position.set((a.lanternX - a.sprite.x) * PX_TO_3D, 0.54, 0.14);
@@ -4119,7 +4123,7 @@ export class World3DOverlayController {
       }
 
       if (en.kind === 'boss_guardian') this.syncAnimeBoss(en, node, anim, dt);
-      else if (MONSTER_LOOKS[en.kind]) this.syncMonster(en, node, anim, dt);
+      else if (MONSTER_LOOKS[en.kind] || en.kind === 'slime') this.syncMonster(en, node, anim, dt);
 
       node.hpBarGroup.visible = en.showBar && lodTier !== 'far';
       if (node.hpBarGroup.visible) {
@@ -4650,11 +4654,12 @@ export class World3DOverlayController {
     dt: number
   ): void {
     // modelo anime só para quem está perto; no celular, no máximo 3 de cada vez
-    const near = node.group.position.distanceToSquared(this.playerGroup.position) < (this.isMobile ? 11 * 11 : 22 * 22);
+    const near = node.group.position.distanceToSquared(this.playerGroup.position) < (this.isMobile ? 18 * 18 : 30 * 30);
     if (!near || (this.isMobile && this.animeNpcBudget <= 0)) {
       const hidden = this.animeNpcs.get(node.group);
       if (hidden) hidden.root.visible = false;
-      node.rig.root.visible = true;
+      // sem vaga para o modelo anime: some em vez de aparecer o boneco antigo
+      node.rig.root.visible = false;
       return;
     }
     this.animeNpcBudget--;
@@ -4668,17 +4673,17 @@ export class World3DOverlayController {
         .catch((e) => console.warn(`NPC 3D ${role} indisponível:`, e));
     }
     const npc = this.animeNpcs.get(node.group);
+    node.rig.root.visible = false;
     if (!npc) return;
     if (npc.root.parent !== node.group) node.group.add(npc.root);
     npc.root.visible = true;
-    node.rig.root.visible = false;
     npc.root.rotation.y = node.rig.root.rotation.y;
     npc.update(moving ? 'walk' : 'idle', 0, dt);
   }
 
-  private monsters = new Map<THREE.Group, MonsterModel | null>();
+  private monsters = new Map<THREE.Group, CreatureModel | null>();
 
-  private syncMonster(en: World3DEnemyRef, node: { group: THREE.Group; rig: Character3DRig }, anim: CharacterAnimState, dt: number): void {
+  private syncMonster(en: { kind: string }, node: { group: THREE.Group; rig: Character3DRig }, anim: CharacterAnimState, dt: number): void {
     if (!this.monsters.has(node.group)) {
       this.monsters.set(node.group, null);
       MonsterModel.create(en.kind)
@@ -4689,9 +4694,9 @@ export class World3DOverlayController {
         .catch((e) => console.warn(`Monstro 3D ${en.kind} indisponível:`, e));
     }
     const model = this.monsters.get(node.group);
+    node.rig.root.visible = false;
     if (!model) return;
     if (model.root.parent !== node.group) node.group.add(model.root);
-    node.rig.root.visible = false;
     model.root.rotation.y = node.rig.root.rotation.y;
     model.update(anim, dt);
   }

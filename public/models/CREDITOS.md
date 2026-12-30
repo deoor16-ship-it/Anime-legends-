@@ -4,3 +4,6 @@
 - @pixiv/three-vrm: licença MIT
 - npc/*.glb: derivados de modelos VRoid CC0 (mesma fonte de deoor/corrompido)
 - armor/*.glb: MIT, Holokat (github.com/holokat/game-assets), licença em armor/LICENSE-holokat-game-assets.txt
+
+## Animais e natureza
+Wolf, Cow, Deer, Fox e os modelos de models/nature são de Quaternius (quaternius.com), licença CC0 1.0.
