@@ -1,3 +1,4 @@
+import { signatureAttack, type BossElement } from '../world/BossAttacks';
 import { BARKS } from '../audio/barks';
 import { voiceIdFor } from '../audio/voiceKey';
 import Phaser from 'phaser';
@@ -152,6 +153,7 @@ import {
 import {
   World3DFloatingPopup,
   World3DFruitFxEvent,
+  World3DGroundMark,
   World3DLandmark,
   World3DLootDropRef,
   World3DPropRef,
@@ -1711,6 +1713,55 @@ export class EldoriaScene extends Phaser.Scene {
     }
   }
 
+  private bossZones: Array<{ x: number; y: number; r: number; delay: number; t: number; color: number; element: BossElement; owner: ActiveEnemy }> = [];
+
+  /** Explode as áreas marcadas pelos golpes especiais dos chefes. */
+  private tickBossZones(dt: number): void {
+    for (let i = this.bossZones.length - 1; i >= 0; i--) {
+      const z = this.bossZones[i];
+      if (z.owner.state === 'dead' || !this.enemies.includes(z.owner)) {
+        this.bossZones.splice(i, 1);
+        continue;
+      }
+      z.t += dt;
+      if (z.t < z.delay) continue;
+      this.bossZones.splice(i, 1);
+      this.fruitVfx3D.push({
+        id: this.fruitVfxIdSeq++,
+        kind: z.element === 'lightning' ? 'lightning_storm' : z.element === 'flame' ? 'flame_eruption' : 'stand_nova',
+        x: z.x,
+        y: z.y,
+        color: z.color,
+        secondaryColor: z.element === 'stone' ? 0x57534e : z.color,
+        radius: z.r / TILE_SIZE,
+        life: 0.55,
+        maxLife: 0.55,
+      });
+      this.spawnBurst(z.x, z.y, z.color, 8);
+      this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.2);
+      soundEngine.playSample(z.element === 'lightning' ? 'thunder' : z.element === 'flame' ? 'fire' : z.element === 'ice' ? 'ice' : z.element === 'stone' ? 'ground' : 'boom', { gain: 0.8, priority: 2, at: z });
+      if (Math.hypot(this.player.x - z.x, this.player.y - z.y) <= z.r + 8) this.damagePlayer(z.owner.damage * 1.1);
+    }
+  }
+
+  /** Avisos de ataque no chão (os desenhos 2D do Phaser não aparecem na visão 3D). */
+  private collectGroundMarks(): World3DGroundMark[] {
+    const marks: World3DGroundMark[] = this.bossZones.map((z) => ({ x: z.x, y: z.y, r: z.r, fill: z.t / z.delay, color: z.color }));
+    for (const e of this.enemies) {
+      if (e.state !== 'windup') continue;
+      const big = e.kind === 'boss_guardian' || e.kind === 'dungeon_flame_boss';
+      if (!big && e.kind !== 'ruin_guardian' && e.kind !== 'void_guardian') continue;
+      if (big && e.attackPatternIdx === 3) continue;
+      const fill = 0.6;
+      if (e.attackPatternIdx === 1 && e.kind === 'boss_guardian') {
+        for (let k = 1; k <= 3; k++) marks.push({ x: e.sprite.x + e.chargeDirX * k * 45, y: e.sprite.y + e.chargeDirY * k * 45, r: 30, fill, color: 0xc084fc });
+      } else {
+        marks.push({ x: e.sprite.x, y: e.sprite.y, r: e.kind === 'boss_guardian' ? 92 : big ? 98 : 66, fill, color: 0xef4444 });
+      }
+    }
+    return marks;
+  }
+
   private cutscene: { t: number; dur: number; x: number; y: number; line: number } | null = null;
 
   /** Apresentação do chefe ao entrar na dungeon: o jogo para e a câmera gira em volta dele. */
@@ -1808,6 +1859,7 @@ export class EldoriaScene extends Phaser.Scene {
         this.floatingPopups3D.splice(i, 1);
       }
     }
+    this.tickBossZones(rawDt);
     for (let i = this.fruitVfx3D.length - 1; i >= 0; i--) {
       this.fruitVfx3D[i].life -= rawDt;
       if (this.fruitVfx3D[i].life <= 0) {
@@ -2030,6 +2082,7 @@ export class EldoriaScene extends Phaser.Scene {
         rarity: d.rarity,
       })),
       fruitVfx: this.fruitVfx3D,
+      groundMarks: this.collectGroundMarks(),
       ambientActors: this.ambientActors.map((a) => ({
         kind: a.kind,
         sprite: a.sprite,
@@ -5016,7 +5069,9 @@ export class EldoriaScene extends Phaser.Scene {
           e.telegraphGfx?.lineStyle(2, 0xef4444, 0.75);
           e.telegraphGfx?.lineBetween(e.sprite.x, e.sprite.y - 10, this.player.x, this.player.y - 8);
         } else if (e.kind === 'boss_guardian' || e.kind === 'dungeon_flame_boss' || e.kind === 'ruin_guardian' || e.kind === 'void_guardian') {
-          if (e.attackPatternIdx === 1 && e.kind === 'boss_guardian') {
+          if (e.attackPatternIdx === 3 && (e.kind === 'boss_guardian' || e.kind === 'dungeon_flame_boss')) {
+            // as áreas do golpe especial aparecem quando ele é lançado
+          } else if (e.attackPatternIdx === 1 && e.kind === 'boss_guardian') {
             e.telegraphGfx?.lineStyle(18, 0xc084fc, 0.35);
             e.telegraphGfx?.lineBetween(e.sprite.x, e.sprite.y, e.sprite.x + e.chargeDirX * 160, e.sprite.y + e.chargeDirY * 160);
           } else {
@@ -5103,7 +5158,9 @@ export class EldoriaScene extends Phaser.Scene {
     e.chargeDirX = dx / len;
     e.chargeDirY = dy / len;
     if (e.kind === 'boss_guardian' || e.kind === 'dungeon_flame_boss') {
-      e.attackPatternIdx = (e.attackPatternIdx + 1) % (e.bossPhase === 2 ? 3 : 2);
+      // 0 pancada, 1 investida, 3 golpe especial do chefe; na fase 2 entra o 2 (rajada)
+      const cycle = e.bossPhase === 2 ? [0, 1, 3, 2] : [0, 1, 3];
+      e.attackPatternIdx = cycle[(cycle.indexOf(e.attackPatternIdx) + 1) % cycle.length];
       soundEngine.playBossTelegraph();
     }
   }
@@ -5122,7 +5179,11 @@ export class EldoriaScene extends Phaser.Scene {
     }
 
     if (e.kind === 'boss_guardian' || e.kind === 'dungeon_flame_boss') {
-      if (e.attackPatternIdx === 1 && e.kind === 'boss_guardian') {
+      if (e.attackPatternIdx === 3) {
+        const attack = signatureAttack(voiceIdFor(e.name), e.sprite, this.player);
+        for (const z of attack.zones) this.bossZones.push({ ...z, t: 0, color: attack.color, element: attack.element, owner: e });
+        this.spawnFloatingText(e.sprite.x, e.sprite.y - 44, attack.name.toUpperCase(), '#fde047', true);
+      } else if (e.attackPatternIdx === 1 && e.kind === 'boss_guardian') {
         // Void Dash Charge
         this.moveEntityWithCollision(e.sprite, e.chargeDirX * 120, e.chargeDirY * 120, 14);
         if (Math.hypot(this.player.x - e.sprite.x, this.player.y - e.sprite.y) < 62) {
@@ -7134,6 +7195,7 @@ export class EldoriaScene extends Phaser.Scene {
   }
 
   private drawShockwaveRing(x: number, y: number, radius: number, color: number): void {
+    this.fruitVfx3D.push({ id: this.fruitVfxIdSeq++, kind: 'shockwave', x, y, color, radius: radius / TILE_SIZE, life: 0.4, maxLife: 0.4 });
     const ring = this.add.circle(x, y, 12, color, 0.16).setStrokeStyle(3, color, 0.95).setDepth(9940);
     this.tweens.add({
       targets: ring,

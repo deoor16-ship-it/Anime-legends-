@@ -172,7 +172,7 @@ export interface World3DLootDropRef {
 
 export interface World3DFruitFxEvent {
   id: number;
-  kind: 'flame_eruption' | 'lightning_storm' | 'stand_nova';
+  kind: 'flame_eruption' | 'lightning_storm' | 'stand_nova' | 'shockwave';
   x: number;
   y: number;
   color: number;
@@ -181,6 +181,9 @@ export interface World3DFruitFxEvent {
   life: number;
   maxLife: number;
 }
+
+/** Aviso de ataque no chão: círculo que vai se enchendo (`fill` 0..1). */
+export interface World3DGroundMark { x: number; y: number; r: number; fill: number; color: number }
 
 export interface World3DAmbientActorRef {
   kind: 'villager_a' | 'villager_b' | 'farmer' | 'cow' | 'chicken';
@@ -278,6 +281,7 @@ export interface World3DSyncState {
   enemies: World3DEnemyRef[];
   lootDrops?: World3DLootDropRef[];
   fruitVfx?: World3DFruitFxEvent[];
+  groundMarks?: World3DGroundMark[];
   ambientActors: World3DAmbientActorRef[];
   interactables: World3DInteractableRef[];
   projectiles: Array<{
@@ -536,6 +540,7 @@ export class World3DOverlayController {
   }> = [];
   private fruitFlamePool: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
   private fruitBoltPool: Array<{ line: THREE.Line; mat: THREE.LineBasicMaterial }> = [];
+  private groundMarkPool: Array<{ group: THREE.Group; edge: THREE.MeshBasicMaterial; core: THREE.MeshBasicMaterial; disc: THREE.Mesh }> = [];
   private fruitRingPool: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
   private popupNodes = new Map<number, { sprite: THREE.Sprite; mat: THREE.SpriteMaterial; tex: THREE.CanvasTexture }>();
   private weatherParticles: THREE.Points;
@@ -1290,6 +1295,20 @@ export class World3DOverlayController {
       mesh.visible = false;
       this.scene.add(mesh);
       this.fruitRingPool.push({ mesh, mat });
+    }
+    const markDisc = new THREE.CircleGeometry(1, 32).rotateX(-Math.PI / 2);
+    const markEdge = new THREE.RingGeometry(0.9, 1, 40).rotateX(-Math.PI / 2);
+    this.sharedGeos.push(markDisc, markEdge);
+    for (let i = 0; i < 24; i++) {
+      const make = () => new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
+      const edge = make();
+      const core = make();
+      const group = new THREE.Group();
+      const disc = new THREE.Mesh(markDisc, core);
+      group.add(new THREE.Mesh(markEdge, edge), disc);
+      group.visible = false;
+      this.scene.add(group);
+      this.groundMarkPool.push({ group, edge, core, disc });
     }
 
     if (!this.isSoftwareGl) {
@@ -3332,6 +3351,22 @@ export class World3DOverlayController {
     for (let i = dropUsed; i < this.lootDropPool.length; i++) {
       this.lootDropPool[i].group.visible = false;
     }
+
+    const marks = st.groundMarks ?? [];
+    this.groundMarkPool.forEach((slot, i) => {
+      const m = marks[i];
+      slot.group.visible = !!m;
+      if (!m) return;
+      const mx = m.x * PX_TO_3D;
+      const mz = m.y * PX_TO_3D;
+      slot.group.position.set(mx, this.getSurfaceHeightAt3D(st, mx, mz) + 0.07, mz);
+      slot.group.scale.setScalar(m.r * PX_TO_3D);
+      slot.disc.scale.setScalar(Math.max(0.05, Math.min(1, m.fill)));
+      slot.edge.color.setHex(m.color);
+      slot.core.color.setHex(m.color);
+      slot.edge.opacity = 0.9;
+      slot.core.opacity = 0.42;
+    });
 
     // 2. Pooled 3D Elemental Fruit Eruptions, Lightning Storms & Stand Shockwaves
     const vfxList = st.fruitVfx ?? [];
