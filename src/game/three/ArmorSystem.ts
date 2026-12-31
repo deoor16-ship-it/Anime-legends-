@@ -8,7 +8,9 @@ import type { VRM, VRMHumanBoneName } from '@pixiv/three-vrm';
 import type { EquipmentSlot, OutfitId } from '../../types/game';
 
 /** Uma peça equipada no inventário, além do traje do peitoral. */
-export interface Gear { slot: EquipmentSlot; heavy: boolean; tint: number }
+/** Material da peça: couro (leves), placas (pesadas), malha (arcanas) ou couro com espinhos (bestiais). */
+export type GearStyle = 'leather' | 'plate' | 'chain' | 'beast';
+export interface Gear { slot: EquipmentSlot; style: GearStyle; tint: number }
 
 interface ArmorSet { pieces: string[]; base: number; trim: number; glow?: number; metal: number; rough: number }
 
@@ -83,6 +85,36 @@ function jewel(vrm: VRM, gear: Gear): THREE.Object3D | null {
   return group;
 }
 
+const SPIKE_BONES: Partial<Record<EquipmentSlot, VRMHumanBoneName[]>> = {
+  capacete: ['head'], luvas: ['leftLowerArm', 'rightLowerArm'], calcas: ['leftUpperLeg', 'rightUpperLeg'],
+  botas: ['leftLowerLeg', 'rightLowerLeg'], capa: ['leftUpperArm', 'rightUpperArm'],
+};
+
+/** Espinhos de osso nas peças bestiais; na cabeça viram dois chifres. */
+function spikes(vrm: VRM, gear: Gear): THREE.Object3D[] {
+  return (SPIKE_BONES[gear.slot] ?? []).flatMap((name, i) => {
+    const bone = vrm.humanoid.getRawBoneNode(name);
+    if (!bone) return [];
+    const head = gear.slot === 'capacete';
+    const material = new THREE.MeshStandardMaterial({ color: 0xe8dcc0, roughness: 0.45, emissive: gear.tint, emissiveIntensity: 0.15 });
+    const group = new THREE.Group();
+    for (const side of head ? [-1, 1] : [i === 0 ? -1 : 1]) {
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.022, head ? 0.16 : 0.09, 6), material);
+      if (head) {
+        spike.position.set(side * 0.085, 0.19, 0);
+        spike.rotation.z = -side * 0.6;
+      } else {
+        spike.position.x = side * 0.07;
+        spike.rotation.z = -side * Math.PI * 0.5;
+      }
+      group.add(spike);
+    }
+    group.userData.materials = [material];
+    bone.add(group);
+    return [group];
+  });
+}
+
 const loader = new GLTFLoader();
 const files = new Map<string, Promise<THREE.Group>>();
 const loadPiece = (name: string) => {
@@ -125,12 +157,17 @@ export async function equipArmor(
     const part = item.slot === 'capa' ? 'back' : SLOT_PIECE[item.slot];
     if (!part) continue;
     for (const name of wanted.keys()) if (name.endsWith(`_${part}`)) wanted.delete(name);
+    const heavy = item.style === 'plate';
+    const arcane = item.style === 'chain';
     const material = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(item.tint).multiplyScalar(0.75), metalness: item.heavy ? 0.8 : 0.3,
-      roughness: item.heavy ? 0.3 : 0.6, side: THREE.DoubleSide,
+      color: new THREE.Color(item.tint).multiplyScalar(0.75), metalness: heavy ? 0.8 : arcane ? 0.6 : 0.25,
+      roughness: heavy ? 0.3 : arcane ? 0.38 : 0.65, side: THREE.DoubleSide,
+      emissive: arcane ? item.tint : 0x000000, emissiveIntensity: arcane ? 0.3 : 0,
     });
     gearMaterials.push(material);
-    wanted.set(item.slot === 'capa' ? 'cloth_back' : `${item.heavy ? 'plate' : 'leather'}_${part}`, material);
+    // não há elmo nem capa de malha: usa o de couro e a capa de tecido
+    const kind = item.style === 'beast' ? 'leather' : item.style === 'chain' && part === 'head' ? 'leather' : item.style;
+    wanted.set(item.slot === 'capa' ? 'cloth_back' : `${kind}_${part}`, material);
   }
   const names = [...wanted.keys()];
   const sources = await Promise.all(names.map(loadPiece));
@@ -147,6 +184,7 @@ export async function equipArmor(
     const piece = jewel(vrm, item);
     if (piece) added.push(piece);
   }
+  for (const item of gear) if (item.style === 'beast') added.push(...spikes(vrm, item));
   const turn = new THREE.Matrix4().makeRotationY(Math.PI);
 
   sources.forEach((source, index) => {
@@ -211,6 +249,7 @@ export async function equipArmor(
     dispose() {
       added.forEach((o) => {
         o.removeFromParent();
+        o.traverse((c) => (c as THREE.Mesh).geometry?.dispose());
         (o.userData.materials as THREE.Material[] | undefined)?.forEach((m) => m.dispose());
       });
       hair.forEach((o) => (o.visible = true));

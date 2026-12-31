@@ -2331,7 +2331,7 @@ export class World3DMaterialBank {
    */
   public buildFountain3D(parent: THREE.Group, facadeW: number): THREE.Object3D[] {
     const spinParts: THREE.Object3D[] = [];
-    const r = Math.max(1.25, facadeW * 0.46);
+    const r = Math.max(1.25, facadeW * 0.3); // borda externa ≈ 2 blocos, igual à colisão
 
     // Stepped octagonal dark-slate plinth curb with gilded bronze inlay ring
     const outerPlinth = new THREE.Mesh(

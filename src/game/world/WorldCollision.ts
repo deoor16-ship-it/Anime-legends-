@@ -142,7 +142,7 @@ export function buildWorldColliderIndex(world: EldoriaWorldData): WorldColliderI
     } else if (p.kind === 'stall_red' || p.kind === 'stall_blue' || p.kind === 'tent_camp' || p.kind === 'tent_desert') {
       col = { kind: 'rect', minX: px - 26, maxX: px + 26, minY: py - 26, maxY: py + 2 };
     } else if (p.kind === 'fountain') {
-      col = { kind: 'circle', cx: px, cy: py - 10, r: 34 };
+      col = { kind: 'circle', cx: px, cy: py, r: 58 }; // a borda de pedra da bacia
     } else if (p.kind === 'tavern') {
       col = { kind: 'rect', minX: px - 74, maxX: px + 74, minY: py - 56, maxY: py + 1 };
     } else if (p.kind === 'house' || p.kind === 'house_red' || p.kind === 'pagoda') {
@@ -167,7 +167,7 @@ export function buildWorldColliderIndex(world: EldoriaWorldData): WorldColliderI
     if (hitsProtected(col) && col.kind === 'rect') {
       col = { kind: 'rect', minX: p.tx * TILE_SIZE, maxX: (p.tx + 1) * TILE_SIZE, minY: p.ty * TILE_SIZE, maxY: (p.ty + 1) * TILE_SIZE };
       if (hitsProtected(col)) continue;
-    } else if (hitsProtected(col)) {
+    } else if (hitsProtected(col) && p.kind !== 'fountain') {
       continue;
     }
 

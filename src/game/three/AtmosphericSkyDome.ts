@@ -142,6 +142,26 @@ export class AtmosphericSkyDome {
           float horizonBand = exp(-abs(d.y) * 8.5);
           col = mix(col, uHorizon, horizonBand * 0.42 * (0.5 + 0.5 * h));
 
+          // Montanhas no horizonte: duas cadeias desenhadas por direção, sem geometria
+          if (d.y < 0.3) {
+            vec2 around = normalize(d.xz + vec2(1e-5));
+            float day = 1.0 - uNight * 0.75;
+            for (int layer = 0; layer < 2; layer++) {
+              float near = float(layer);
+              float n = fbm(around * (3.2 + near * 2.4) + vec2(11.0 + near * 7.0, 3.0));
+              float ridge = mix(0.015, 0.004, near) + pow(n, 1.6) * mix(0.34, 0.17, near)
+                + (fbm(around * 21.0 + near * 5.0) - 0.45) * 0.022;
+              float inside = 1.0 - smoothstep(ridge - 0.003, ridge + 0.003, d.y);
+              vec3 rock = mix(vec3(0.20, 0.27, 0.42), vec3(0.11, 0.21, 0.13), near) * day;
+              float snow = (1.0 - near) * smoothstep(0.115, 0.14, d.y + (fbm(around * 40.0) - 0.5) * 0.04);
+              rock = mix(rock, vec3(0.82, 0.86, 0.94) * day, snow);
+              // neblina: quanto mais longe e mais baixo, mais perto da cor do horizonte
+              float haze = mix(0.45, 0.18, near) + 0.35 * (1.0 - smoothstep(0.0, 0.07, d.y));
+              rock = mix(rock, uHorizon, clamp(haze + uCloudDensity * 0.2, 0.0, 0.85));
+              col = mix(col, rock, inside * step(-0.05, d.y));
+            }
+          }
+
           gl_FragColor = vec4(col, 1.0);
         }
       `,

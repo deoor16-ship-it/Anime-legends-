@@ -311,7 +311,7 @@ export function resolveNpcRoutine(
     if (night) {
       const waypoints: NpcRoutineWaypoint[] = [
         { tx: 52, ty: 31, waitSec: 7.0, task: 'observe_crystal', statusLabel: 'Leitura Estelar', faceDx: -1, faceDy: 0 },
-        { tx: 48, ty: 32, waitSec: 5.5, task: 'study_tome', statusLabel: 'Anotando Constelações', faceDx: 0, faceDy: -1 },
+        { tx: 46, ty: 32, waitSec: 5.5, task: 'study_tome', statusLabel: 'Anotando Constelações', faceDx: 0, faceDy: -1 },
       ];
       return {
         targetTx: waypoints[0].tx,
@@ -338,7 +338,7 @@ export function resolveNpcRoutine(
         faceDy: 0,
       },
       {
-        tx: 48,
+        tx: 45,
         ty: 33,
         waitSec: 5.0,
         task: 'observe_crystal',

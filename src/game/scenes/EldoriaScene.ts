@@ -1980,7 +1980,7 @@ export class EldoriaScene extends Phaser.Scene {
       playerGear: Object.entries(this.progress.equippedArmor).flatMap(([slot, id]) => {
         if (slot === 'peitoral') return [];
         const item = this.progress.armorsOwned.find((a) => a.id === id) ?? ARMOR_CATALOG.find((a) => a.id === id);
-        return item ? [{ slot: slot as EquipmentSlot, heavy: item.armorType === 'Pesada', tint: item.visualTint }] : [];
+        return item ? [{ slot: slot as EquipmentSlot, style: item.armorType === 'Pesada' ? 'plate' : item.armorType === 'Arcana' ? 'chain' : item.armorType === 'Bestial' ? 'beast' : 'leather', tint: item.visualTint }] : [];
       }),
       playerOutfitId: appearance.outfitId,
       playerHasAmulet: appearance.hasAmulet,

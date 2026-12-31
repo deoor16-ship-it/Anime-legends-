@@ -88,6 +88,8 @@ const BRIDGE_DECK_Y = 0.26;
 // Reusable module-scope scratch objects to avoid per-frame GC spikes in hot loops
 const _tmpDummy = new THREE.Object3D();
 const _tmpColor = new THREE.Color();
+const _tmpZenith = new THREE.Color();
+const _tmpHorizon = new THREE.Color();
 const _tmpSkySunDir = new THREE.Vector3();
 
 export interface World3DLandmark {
@@ -2694,9 +2696,13 @@ export class World3DOverlayController {
               ? 0.56
               : 0.38;
       _tmpSkySunDir.set(sunPos[0], sunPos[1], sunPos[2]).normalize();
+      // dia limpo em região clara: céu azul vivo (regiões sombrias continuam como são)
+      const bright = phase === 'Dia' && (st.weather === 'Limpo' || st.weather === 'Nublado') && !bloodMoon && this.curSkyColor.b > 0.2;
+      _tmpZenith.copy(this.curSkyColor).multiplyScalar(bright ? 1.9 : 1);
+      _tmpHorizon.copy(this.curFogColor).multiplyScalar(bright ? 1.5 : 1);
       this.skyDome.update({
-        zenithColor: this.curSkyColor,
-        horizonColor: this.curFogColor,
+        zenithColor: _tmpZenith,
+        horizonColor: _tmpHorizon,
         sunDir: _tmpSkySunDir,
         sunColor: this.sunColorTarget,
         timeSec: performance.now() * 0.001,

@@ -572,7 +572,7 @@ export class AnimeCharacter {
 
   /** Troca o conjunto de armadura visível. */
   async wear(outfit: OutfitId, gear: Gear[] = []): Promise<void> {
-    const key = outfit + gear.map((g) => `|${g.slot}:${g.heavy}:${g.tint}`).join('');
+    const key = outfit + gear.map((g) => `|${g.slot}:${g.style}:${g.tint}`).join('');
     if (key === this.outfit) return;
     this.outfit = key;
     const armor = await equipArmor(this.vrm, this.restBones, outfit, gear);
