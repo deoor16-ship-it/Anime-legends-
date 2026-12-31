@@ -7,7 +7,7 @@ import { voiceIdFor, voiceSentences, type VoiceId } from './voiceKey';
 import { getWeaponDesignSpec, WeaponSoundSignature } from '../weapons/WeaponDesignSystem';
 
 export type BgmThemeId =
-  | 'menu' | 'village' | 'forest' | 'field' | 'night' | 'dungeon' | 'mystery' | 'combat' | 'boss' | 'emotional' | 'victory' | 'defeat';
+  | 'menu' | 'village' | 'forest' | 'field' | 'night' | 'dungeon' | 'cave' | 'mystery' | 'combat' | 'boss' | 'emotional' | 'victory' | 'defeat';
 
 export type StepSurface = 'grass' | 'stone' | 'wood' | 'water' | 'sand' | 'snow';
 

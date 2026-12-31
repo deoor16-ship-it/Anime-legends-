@@ -1,3 +1,5 @@
+import { BARKS } from '../audio/barks';
+import { voiceIdFor } from '../audio/voiceKey';
 import Phaser from 'phaser';
 import {
   ARMOR_CATALOG,
@@ -1395,7 +1397,7 @@ export class EldoriaScene extends Phaser.Scene {
       this.currentRegion === 'Covil do Guardião' ||
       this.currentRegion === 'Santuário Magma'
     ) {
-      return 'dungeon';
+      return /Gruta|Catacumbas|Masmorra|Forja|Chama/.test(this.activeLayout?.title ?? '') ? 'cave' : 'dungeon';
     }
     if (/Ruínas|Cristais|Sombria|Santuário|Cripta|Abismo/.test(this.currentRegion)) {
       return 'mystery';
@@ -1730,10 +1732,11 @@ export class EldoriaScene extends Phaser.Scene {
   private tickCutscene(dt: number): void {
     const c = this.cutscene!;
     c.t += dt;
-    const lines = ['Você ousa me desafiar?', 'Este mundo pertence ao Vazio.'];
+    const boss = this.enemies.find((e) => (e.kind === 'boss_guardian' || e.kind === 'dungeon_flame_boss') && e.hp > 0);
+    const voice = voiceIdFor(boss?.name ?? 'Guardião');
+    const lines = BARKS[voice]?.intro ?? BARKS.boss!.intro!;
     if (c.line < lines.length && c.t > 1.4 + c.line * 2.6) {
-      const boss = this.enemies.find((e) => (e.kind === 'boss_guardian' || e.kind === 'dungeon_flame_boss') && e.hp > 0);
-      soundEngine.say('boss', lines[c.line]);
+      soundEngine.say(voice, lines[c.line]);
       this.bridge.onCutscene?.({ name: boss?.name ?? 'Guardião', place: this.activeLayout?.title ?? '', line: lines[c.line] });
       c.line++;
     }
@@ -4483,7 +4486,7 @@ export class EldoriaScene extends Phaser.Scene {
       this.playEnemySound(e, true);
       this.handleEnemyKilled(e);
       if (e.kind === 'boss_guardian' || e.kind === 'dungeon_flame_boss') {
-        soundEngine.bark('defeat', 'boss', true);
+        soundEngine.bark('defeat', voiceIdFor(e.name), true);
         soundEngine.playSting('victory');
       }
     } else {
@@ -4878,6 +4881,18 @@ export class EldoriaScene extends Phaser.Scene {
       indoors || !list.length ? null : list.reduce((a, b) => (Math.hypot(a.x - x, a.y - y) < Math.hypot(b.x - x, b.y - y) ? a : b));
     const toPx = (s: { tx: number; ty: number }) => ({ x: s.tx * TILE_SIZE + 16, y: s.ty * TILE_SIZE + 16 });
     soundEngine.playEmitter('water', 'loop_water', nearest(this.worldData.props.filter((p) => p.kind === 'fountain').map(toPx)), 0.5);
+    // ambiente ao redor do herói: pássaros, grilos, folhas e o burburinho da vila
+    const here = { x, y };
+    const phase = getTimePhase(this.dayCycleProgress);
+    const night = phase === 'Noite';
+    const calm = !indoors && this.currentWeather !== 'Tempestade';
+    const village = /Vila|Aldeia|Valdora/.test(this.currentRegion);
+    const woods = /Floresta|Bosque|Selva|Bambu|Sakura/.test(this.currentRegion);
+    soundEngine.playEmitter('birds', 'loop_birds', calm && !night ? here : null, woods ? 0.5 : 0.3);
+    soundEngine.playEmitter('crickets', 'loop_crickets', calm && night ? here : null, 0.3);
+    soundEngine.playEmitter('leaves', 'loop_leaves', indoors ? null : here, woods ? 0.55 : 0.18);
+    soundEngine.playEmitter('crowd', 'loop_crowd', !indoors && village && !night ? here : null, 0.3);
+    soundEngine.playEmitter('tavern', 'loop_crowd', this.activeInterior ? here : null, 0.45);
     soundEngine.playEmitter('fire', 'loop_fire', nearest([
       ...this.worldData.animatedSpots.filter((s) => s.kind === 'campfire').map(toPx),
       ...this.worldData.props.filter((p) => p.kind === 'forge').map(toPx),

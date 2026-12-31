@@ -78,6 +78,10 @@ def dungeon(s,t,c,i):
     pad(s,1,t,c,44,2); bass(s,2,t,c,50,[(0,3,0),(3,1,1)]); arp(s,0,t,c,30,4,(0,2,1),1.25)
     drums(s,t,[(41,(0,),52),(41,(2.75,),30)])
     if i % 4 == 2: s.add(3, t+1, 3, chord(c,3)[0]+13, 34)
+def cave(s,t,c,i):
+    pad(s,1,t,c,40,2); arp(s,0,t,c,26,5,(0,3,1),1.33); bass(s,2,t,c,44,[(0,4,0)])
+    drums(s,t,[(41,(0,),46),(76,(2.5,) if i % 2 else (1.25,3.75),22)])
+    if i % 4 == 1: s.add(3, t, 4, chord(c,3)[0]+1, 24)
 def mystery(s,t,c,i):
     arp(s,0,t,c,42,5,(0,2,3,1,2,0),0.66); pad(s,1,t,c,40,3); s.add(3, t, 4, chord(c,4)[0]+6, 22)
 def combat(s,t,c,i):
@@ -117,6 +121,8 @@ TRACKS = {
    melodies=[(6,0,'B4:4 G4:2 E4:2 A4:3 C5:1 B4:4',44,0),(6,4,'E5:4 D5:2 B4:2 C5:2 A4:2 E4:4',44,0)]),
  'dungeon': dict(bpm=58, reverb=110, inst=inst(11,44,42,52,m=42), chords=['Cm','Cm','Ab','Gm','Cm','Fm','Ab','G'], bar=dungeon,
    melodies=[(6,2,'Eb3:3 D3:1 C3:4',50,0),(6,6,'C3:2 Eb3:2 D3:4',50,0)]),
+ 'cave': dict(bpm=50, reverb=127, inst=inst(11,89,43,52,m=73), chords=['Em','Em','C','Em','Am','Em','F','Em'], bar=cave,
+   melodies=[(6,2,'B4:2 G4:6 C5:2 B4:6',34,0)]),
  'mystery': dict(bpm=66, reverb=105, inst=inst(8,49,43,92,m=68), chords=['F#m','D','Bm','C#','F#m','Em','D','C#'], bar=mystery,
    melodies=[(6,0,'C#5:3 A4:1 F#5:4 D5:2 B4:2 F4:4',42,0)]),
  'combat': dict(bpm=148, reverb=40, inst=inst(48,49,33,52,61,47,60), chords=['Em','Em','C','D','Em','G','C','B7'], bar=combat,

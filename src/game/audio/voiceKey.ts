@@ -1,5 +1,6 @@
 /** Regras compartilhadas entre o gerador de vozes (tools/audio) e o jogo. */
-export type VoiceId = 'deoor' | 'lyra' | 'borin' | 'eron' | 'kael' | 'nucleo' | 'boss';
+export type VoiceId = 'deoor' | 'lyra' | 'borin' | 'eron' | 'kael' | 'nucleo'
+  | 'boss' | 'boss_storm' | 'boss_sovereign' | 'boss_ice' | 'boss_titan' | 'boss_flame';
 
 export function voiceIdFor(speaker: string): VoiceId {
   const s = speaker.toLowerCase();
@@ -8,7 +9,13 @@ export function voiceIdFor(speaker: string): VoiceId {
   if (s.includes('eron')) return 'eron';
   if (s.includes('kael') || s.includes('explorer')) return 'kael';
   if (s.includes('núcleo') || s.includes('manifest')) return 'nucleo';
-  if (s.includes('soberano') || s.includes('guardião')) return 'boss';
+  // cada chefe tem a sua voz
+  if (s.includes('arauto')) return 'boss_storm';
+  if (s.includes('soberano')) return 'boss_sovereign';
+  if (s.includes('monarca')) return 'boss_ice';
+  if (s.includes('titã') || s.includes('colosso')) return 'boss_titan';
+  if (s.includes('chama')) return 'boss_flame';
+  if (s.includes('guardião')) return 'boss';
   return 'deoor';
 }
 

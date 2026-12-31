@@ -29,5 +29,8 @@ for (const file of ['src/data/quests.ts', 'src/game/world/NpcScheduleSystem.ts']
     }
   }
 }
-for (const [voice, groups] of Object.entries(BARKS)) for (const list of Object.values(groups!)) for (const t of list) add(voice as VoiceId, t);
+for (const [voice, groups] of Object.entries(BARKS)) for (const list of Object.values(groups!)) for (const t of list) {
+  // gritos e falas de cena são tocados inteiros, sem separar as frases
+  lines.set(`${voice}/${voiceHash(t)}`, { voice: voice as VoiceId, hash: voiceHash(t), text: t });
+}
 console.log(JSON.stringify([...lines.values()]));
