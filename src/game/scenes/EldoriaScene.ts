@@ -4131,6 +4131,10 @@ export class EldoriaScene extends Phaser.Scene {
     this.emitHud();
   }
 
+  private spawnUltimateFx(x: number, y: number, radius: number, color: number, secondaryColor: number, life: number): void {
+    this.fruitVfx3D.push({ id: this.fruitVfxIdSeq++, kind: 'ultimate', x, y, color, secondaryColor, radius, life, maxLife: life });
+  }
+
   private performStandUltimate(): void {
     this.aimWithCamera();
     const activeStand = this.progress.stands.find((s) => s.id === this.progress.activeStandId && s.unlocked);
@@ -4177,6 +4181,8 @@ export class EldoriaScene extends Phaser.Scene {
     this.hitstopTimer = 0.14;
     this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.75);
     this.drawMagicSigil(this.player.x, this.player.y + 2, abil.primaryColor, 76);
+    this.spawnUltimateFx(this.player.x, this.player.y, 2.6, abil.primaryColor, abil.secondaryColor, 1.5);
+    this.time.delayedCall(220, () => this.spawnUltimateFx(target.x, target.y, 4.2, abil.primaryColor, abil.secondaryColor, 1.8));
     this.showBanner(`ULTIMATE: ${activeStand.ultimateName.toUpperCase()}!`);
 
     const standMult = this.progress.classSkills.some((s) => s.unlocked && s.bonusType === 'standPower') ? 1.35 : 1.0;
@@ -4344,6 +4350,7 @@ export class EldoriaScene extends Phaser.Scene {
     const specialName = isFlame ? 'Erupção Cataclísmica' : 'Juízo Voltaico';
     this.showBanner(`ESPECIAL DA FRUTA: ${specialName.toUpperCase()}!`);
     this.drawMagicSigil(this.player.x, this.player.y + 2, activeFruit.color, 96);
+    this.spawnUltimateFx(this.player.x, this.player.y, 4.4, activeFruit.color, isFlame ? 0xfef08a : 0xbae6fd, 1.6);
     this.fruitVfx3D.push({
       id: this.fruitVfxIdSeq++,
       kind: isFlame ? 'flame_eruption' : 'lightning_storm',

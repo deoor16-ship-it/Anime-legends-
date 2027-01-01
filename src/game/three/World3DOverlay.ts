@@ -42,6 +42,8 @@ import {
   setFirstPersonMode,
 } from './Character3DBuilder';
 import { AnimeCharacter } from './AnimeCharacter';
+import { UltimateFx } from './UltimateFx';
+import { detailFloor } from './MedievalTextures';
 import { buildLiquidMap, shoreDistance } from '../world/Liquids';
 import { LIQUID_LEVEL, LiquidFx, buildLiquidGeometry, createLiquidMaterial, createWaterfall, createLiquidUniforms, waveHeight } from './Liquids3D';
 import { HIT_AT, WeaponFx } from './WeaponFx';
@@ -175,7 +177,7 @@ export interface World3DLootDropRef {
 
 export interface World3DFruitFxEvent {
   id: number;
-  kind: 'flame_eruption' | 'lightning_storm' | 'stand_nova' | 'shockwave';
+  kind: 'flame_eruption' | 'lightning_storm' | 'stand_nova' | 'shockwave' | 'ultimate';
   x: number;
   y: number;
   color: number;
@@ -413,6 +415,7 @@ export class World3DOverlayController {
   private waterChunkMeshes: Array<{ mesh: THREE.Mesh; cx: number; cz: number; halfSpan: number }> = [];
   private readonly liquidUniforms = createLiquidUniforms();
   private liquidFx: LiquidFx | null = null;
+  private readonly ultimates: UltimateFx[] = [];
   private waterfallGroups: THREE.Group[] = [];
   private bridgeChunkMeshes: Array<{ obj: THREE.Object3D; cx: number; cz: number; halfSpan: number }> = [];
   private grassTuftInstanced: THREE.InstancedMesh | null = null;
@@ -2209,6 +2212,9 @@ export class World3DOverlayController {
       roughness: 0.88,
       metalness: 0.05,
     });
+    const stone = layout.kind === 'tavern' ? 'wood' : layout.kind === 'glacier_citadel' ? 'blocks'
+      : layout.kind === 'boss_dungeon' || layout.kind === 'abyssal_catacombs' ? 'rock' : 'ruin';
+    detailFloor(floorMat, stone, this.isMobile || this.isSoftwareGl ? '1k' : '2k', this.renderer.capabilities.getMaxAnisotropy());
     this.interiorLocalGeos.push(floorGeo);
     this.interiorLocalMats.push(floorMat);
     const floorMesh = new THREE.Mesh(floorGeo, floorMat);
@@ -3351,6 +3357,7 @@ export class World3DOverlayController {
     let boltUsed = 0;
     let ringUsed = 0;
 
+    let ultimateUsed = 0;
     for (let i = 0; i < vfxList.length; i++) {
       const fx = vfxList[i];
       const vx = fx.x * PX_TO_3D;
@@ -3358,6 +3365,17 @@ export class World3DOverlayController {
       const surfY = this.getSurfaceHeightAt3D(st, vx, vz);
       const prog = 1 - Math.max(0, fx.life / Math.max(0.05, fx.maxLife));
       const fade = Math.max(0, Math.sin((1 - prog) * Math.PI * 0.85));
+      if (fx.kind === 'ultimate') {
+        if (ultimateUsed >= 3) continue;
+        let effect = this.ultimates[ultimateUsed];
+        if (!effect) {
+          effect = this.ultimates[ultimateUsed] = new UltimateFx();
+          this.scene.add(effect.root);
+        }
+        ultimateUsed++;
+        effect.show(vx, surfY, vz, fx.radius, fx.color, fx.secondaryColor ?? 0xffffff, prog);
+        continue;
+      }
 
       if (ringUsed < this.fruitRingPool.length) {
         const ring = this.fruitRingPool[ringUsed++];
@@ -3414,6 +3432,7 @@ export class World3DOverlayController {
       }
     }
 
+    for (let i = ultimateUsed; i < this.ultimates.length; i++) this.ultimates[i].hide();
     for (let i = flameUsed; i < this.fruitFlamePool.length; i++) this.fruitFlamePool[i].mesh.visible = false;
     for (let i = boltUsed; i < this.fruitBoltPool.length; i++) this.fruitBoltPool[i].line.visible = false;
     for (let i = ringUsed; i < this.fruitRingPool.length; i++) this.fruitRingPool[i].mesh.visible = false;
@@ -4757,6 +4776,7 @@ export class World3DOverlayController {
     disposePool(this.leafNodes);
     disposePool(this.sparkleNodes);
     this.waterfallGroups.forEach((g) => g.userData.dispose());
+    this.ultimates.forEach((u) => u.dispose());
     disposePool(this.rippleNodes);
     disposePool(this.grassNodes);
     this.chestNodes.clear();
