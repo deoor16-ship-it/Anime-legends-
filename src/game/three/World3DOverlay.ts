@@ -42,6 +42,8 @@ import {
   setFirstPersonMode,
 } from './Character3DBuilder';
 import { AnimeCharacter } from './AnimeCharacter';
+import { buildLiquidMap, shoreDistance } from '../world/Liquids';
+import { LIQUID_LEVEL, LiquidFx, buildLiquidGeometry, createLiquidMaterial, createWaterfall, createLiquidUniforms, waveHeight } from './Liquids3D';
 import { HIT_AT, WeaponFx } from './WeaponFx';
 import type { Gear } from './ArmorSystem';
 import { StandModel } from './StandModel';
@@ -58,7 +60,6 @@ import {
   createAmbientMoteTexture,
   createBrushedMetalBumpTexture,
   createContactShadowTexture,
-  createPixelWaterAlbedoTexture,
   createStudioEnvironment,
   createSurfaceBumpTextures,
   createVolumetricShaftTexture,
@@ -246,6 +247,8 @@ export interface World3DSyncState {
   inInterior: boolean;
   player: Phaser.GameObjects.Sprite;
   playerZ: number;
+  /** Água (nado) ou lava (queimadura) sob o herói. */
+  playerLiquid?: 'water' | 'lava' | null;
   velX: number;
   velY: number;
   playerGear?: Gear[];
@@ -404,12 +407,13 @@ export class World3DOverlayController {
   private horizonApronMat: THREE.MeshBasicMaterial;
   private builtGroundChunkKeys = new Set<string>();
   private riverDetailBuilt = false;
-  private waterSurfaceTex: THREE.CanvasTexture | null = null;
   private groundChunkMeshes: Array<{ mesh: THREE.Mesh; cx: number; cz: number; halfSpan: number }> = [];
   private groundChunkMats: Array<{ mat: THREE.MeshStandardMaterial; baseRough: number; baseMetal: number }> = [];
   private wettableArchMats: Array<{ mat: THREE.MeshStandardMaterial; baseRough: number; baseMetal: number }> = [];
   private waterChunkMeshes: Array<{ mesh: THREE.Mesh; cx: number; cz: number; halfSpan: number }> = [];
-  private waterMatRef: THREE.MeshPhysicalMaterial | null = null;
+  private readonly liquidUniforms = createLiquidUniforms();
+  private liquidFx: LiquidFx | null = null;
+  private waterfallGroups: THREE.Group[] = [];
   private bridgeChunkMeshes: Array<{ obj: THREE.Object3D; cx: number; cz: number; halfSpan: number }> = [];
   private grassTuftInstanced: THREE.InstancedMesh | null = null;
   private grassTuftMaxCount = 0;
@@ -476,7 +480,6 @@ export class World3DOverlayController {
   private smokeNodes: PooledSpriteMesh[] = [];
   private leafNodes: PooledSpriteMesh[] = [];
   private sparkleNodes: PooledSpriteMesh[] = [];
-  private waterfallNodes: PooledSpriteMesh[] = [];
   private rippleNodes: PooledSpriteMesh[] = [];
   private grassNodes: PooledSpriteMesh[] = [];
   private windmillRotorGroup: THREE.Group | null = null;
@@ -1559,7 +1562,7 @@ export class World3DOverlayController {
     const ty = Math.max(0, Math.min(MAP_ROWS - 1, Math.floor(wz3d)));
     const tile = st.worldData.tiles[ty]?.[tx];
     if (tile === 'bridge') return BRIDGE_DECK_Y;
-    if (tile === 'water') return -0.18;
+    if (tile === 'water' || tile === 'lava') return -0.18;
     return computeTerrainReliefY(st.worldData.tiles, wx3d, wz3d);
   }
 
@@ -1574,7 +1577,7 @@ export class World3DOverlayController {
         const tx = Math.max(0, Math.min(cols - 1, gx + dx));
         const t = tiles[ty]?.[tx];
         // Both 'water' and 'bridge' sink the riverbed below so water visibly flows under elevated 3D bridges!
-        if (t === 'water' || t === 'bridge') waterCount++;
+        if (t === 'water' || t === 'bridge' || t === 'lava') waterCount++;
         else if (t === 'cliff') cliffCount++;
       }
     }
@@ -1678,28 +1681,20 @@ export class World3DOverlayController {
     const rows = tiles.length;
     const cols = rows > 0 ? tiles[0].length : 0;
 
-    // 1. Stylized seamless anime pixel-art water albedo with wave bands & caustic glint streaks (Stage 2/3)
-    const wTex = createPixelWaterAlbedoTexture(this.renderer.capabilities.getMaxAnisotropy());
-    this.waterSurfaceTex = wTex;
-    this.extraTextures.push(wTex);
-
-    const waterMat = new THREE.MeshPhysicalMaterial({
-      map: wTex,
-      bumpMap: this.surfaceBumps.waterBump,
-      bumpScale: 0.16,
-      color: 0x62cbf5,
-      roughness: 0.05,
-      metalness: 0.28,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.03,
-      reflectivity: 0.98,
-      envMapIntensity: 1.75,
-      transparent: true,
-      opacity: 0.82,
-      depthWrite: false,
-    });
-    this.waterMatRef = waterMat;
-    this.sharedMats.push(waterMat);
+    const waterMat = createLiquidMaterial('water', this.liquidUniforms);
+    const lavaMat = createLiquidMaterial('lava', this.liquidUniforms);
+    this.sharedMats.push(waterMat, lavaMat);
+    const liquidMap = buildLiquidMap(tiles);
+    const liquidDist = shoreDistance(liquidMap, cols);
+    const liquidSub = this.isSoftwareGl || isLikelyMobile() ? 1 : 2;
+    this.liquidFx = new LiquidFx(liquidMap, cols);
+    this.overworldGroup.add(this.liquidFx.root);
+    for (const spot of st.worldData.animatedSpots) {
+      if (spot.kind !== 'waterfall') continue;
+      const fall = createWaterfall(spot.tx + 0.5, spot.ty + 0.5, this.liquidUniforms, null);
+      this.waterfallGroups.push(fall);
+      this.overworldGroup.add(fall);
+    }
 
     const bridgeWoodMat = new THREE.MeshStandardMaterial({
       color: 0x8b5a2b,
@@ -1738,11 +1733,8 @@ export class World3DOverlayController {
         const cz = (tyStart + tyEnd) * 0.5;
         const halfSpan = Math.max(txEnd - txStart, tyEnd - tyStart) * 0.5;
 
-        const wPos: number[] = [];
-        const wNorm: number[] = [];
-        const wUv: number[] = [];
-        const wIdx: number[] = [];
-        let vBase = 0;
+        const waterCells: number[] = [];
+        const lavaCells: number[] = [];
 
         const bPlanks: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number }> = [];
         const bRails: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number }> = [];
@@ -1751,21 +1743,10 @@ export class World3DOverlayController {
         for (let ty = tyStart; ty < tyEnd; ty++) {
           for (let tx = txStart; tx < txEnd; tx++) {
             const t = tiles[ty][tx];
-            if (t !== 'water' && t !== 'bridge') continue;
-
-            // Continuous animated water plane under both water AND bridge tiles!
-            const yWater = -0.14;
-            const x0 = tx;
-            const x1 = tx + 1;
-            const z0 = ty;
-            const z1 = ty + 1;
-            wPos.push(x0, yWater, z0, x1, yWater, z0, x1, yWater, z1, x0, yWater, z1);
-            wNorm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
-            const u0 = (tx % 4) * 0.25;
-            const v0 = (ty % 4) * 0.25;
-            wUv.push(u0, v0, u0 + 0.25, v0, u0 + 0.25, v0 + 0.25, u0, v0 + 0.25);
-            wIdx.push(vBase, vBase + 2, vBase + 1, vBase, vBase + 3, vBase + 2);
-            vBase += 4;
+            if (t !== 'water' && t !== 'bridge' && t !== 'lava') continue;
+            const lava = liquidMap[ty * cols + tx] === 2;
+            (lava ? lavaCells : waterCells).push(tx, ty);
+            if (t === 'lava') continue;
 
             if (t === 'bridge') {
               // Build true elevated 3D planked bridge hovering cleanly over water (y = +0.26 deck)!
@@ -1852,17 +1833,14 @@ export class World3DOverlayController {
           }
         }
 
-        if (wPos.length > 0) {
-          const waterGeo = new THREE.BufferGeometry();
-          waterGeo.setAttribute('position', new THREE.Float32BufferAttribute(wPos, 3));
-          waterGeo.setAttribute('normal', new THREE.Float32BufferAttribute(wNorm, 3));
-          waterGeo.setAttribute('uv', new THREE.Float32BufferAttribute(wUv, 2));
-          waterGeo.setIndex(wIdx);
-          this.sharedGeos.push(waterGeo);
-          const waterMesh = new THREE.Mesh(waterGeo, waterMat);
-          waterMesh.renderOrder = 2;
-          this.overworldGroup.add(waterMesh);
-          this.waterChunkMeshes.push({ mesh: waterMesh, cx, cz, halfSpan });
+        for (const [cells, mat] of [[waterCells, waterMat], [lavaCells, lavaMat]] as const) {
+          if (!cells.length) continue;
+          const geo = buildLiquidGeometry(cells, liquidDist, cols, liquidSub);
+          this.sharedGeos.push(geo);
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.renderOrder = 2;
+          this.overworldGroup.add(mesh);
+          this.waterChunkMeshes.push({ mesh, cx, cz, halfSpan });
         }
 
         if (bPlanks.length > 0) {
@@ -2730,20 +2708,13 @@ export class World3DOverlayController {
       am.mat.roughness = Math.max(0.24, am.baseRough * roughMult);
       am.mat.metalness = Math.min(0.55, am.baseMetal + metalAdd * 0.8);
     }
-    if (this.waterMatRef) {
-      const waterHex = bloodMoon
-        ? 0xdc6b78
-        : phase === 'Entardecer'
-          ? 0xf3bfa0
-          : phase === 'Noite'
-            ? 0x5c8ab8
-            : st.currentRegion === 'Arquipélago Coralino'
-              ? 0x7be6e0
-              : 0x9bd7f2;
-      this.waterTintTarget.setHex(waterHex);
-      this.waterMatRef.color.lerp(this.waterTintTarget, blend);
-      this.waterMatRef.envMapIntensity = 1.55 + this.wetSmooth * 0.35;
-    }
+    // Água e lava seguem o sol e o céu do momento
+    const liquids = this.liquidUniforms;
+    liquids.uTime.value = performance.now() * 0.001;
+    liquids.uSunDir.value.copy(this.sunLight.position).sub(this.sunLight.target.position).normalize();
+    liquids.uSunColor.value.copy(this.sunLight.color).multiplyScalar(phase === 'Noite' ? 0.45 : 1);
+    liquids.uSky.value.copy(_tmpHorizon).lerp(_tmpZenith, 0.45);
+    liquids.uLight.value.copy(this.sunLight.color).multiplyScalar(phase === 'Noite' ? 0.42 : phase === 'Entardecer' ? 0.8 : 1);
 
     // Dynamic PointLight 0: Player Night Lantern / Stand Aura + Subtle Daytime Hero Warmth
     const px = st.player.x * PX_TO_3D;
@@ -3498,10 +3469,6 @@ export class World3DOverlayController {
     if (!hideOverworld) {
       this.overworldGroup.visible = true;
       this.interiorGroup.visible = false;
-      if (this.waterSurfaceTex) {
-        this.waterSurfaceTex.offset.x = (this.waterSurfaceTex.offset.x + dt * 0.16) % 1;
-        this.waterSurfaceTex.offset.y = (this.waterSurfaceTex.offset.y + dt * 0.09) % 1;
-      }
       this.surfaceBumps.waterBump.offset.x = (this.surfaceBumps.waterBump.offset.x + dt * 0.14) % 1;
       this.surfaceBumps.waterBump.offset.y = (this.surfaceBumps.waterBump.offset.y - dt * 0.08) % 1;
     } else {
@@ -3647,6 +3614,8 @@ export class World3DOverlayController {
     this.syncAnimeHero(st, isFP, dt);
     this.weaponFx?.update(dt);
 
+    this.playerShadow.visible = !st.playerLiquid;
+    if (!hideOverworld) this.liquidFx?.update(px3d, pz3d, this.liquidUniforms.uTime.value, dt, st.playerLiquid === 'water');
     const shadowScale = Math.max(0.55, 1 - st.playerZ / 110);
     this.playerShadow.scale.set(1.05 * shadowScale, 1, 0.72 * shadowScale);
 
@@ -4286,15 +4255,6 @@ export class World3DOverlayController {
     if (!hideOverworld) {
       this.syncPooledSimpleArray(
         st.phaserScene,
-        st.waterfalls.map((spr) => ({ spr, yLift: -0.04 })),
-        this.waterfallNodes,
-        this.smoothCamLook.x,
-        this.smoothCamLook.z,
-        camYawRad,
-        true
-      );
-      this.syncPooledSimpleArray(
-        st.phaserScene,
         st.waterRipples.map((spr) => ({ spr, yLift: -0.095 })),
         this.rippleNodes,
         this.smoothCamLook.x,
@@ -4361,7 +4321,6 @@ export class World3DOverlayController {
         true
       );
     } else {
-      this.waterfallNodes.forEach((n) => (n.group.visible = false));
       this.rippleNodes.forEach((n) => (n.group.visible = false));
       this.grassNodes.forEach((n) => (n.group.visible = false));
       this.butterflyNodes.forEach((n) => (n.group.visible = false));
@@ -4624,7 +4583,18 @@ export class World3DOverlayController {
     }
     void hero.wear(st.playerOutfitId, st.playerGear).catch((e) => console.warn('Armadura indisponível:', e));
     hero.root.rotation.y = rig.root.rotation.y;
-    hero.root.position.y = st.playerZ * PX_TO_3D;
+    const liquid = st.playerLiquid ?? null;
+    const scaleY = this.playerGroup.scale.y || 1;
+    const surface = liquid
+      ? (LIQUID_LEVEL + waveHeight(this.playerGroup.position.x, this.playerGroup.position.z, this.liquidUniforms.uTime.value) - this.playerGroup.position.y) / scaleY
+      : 0;
+    // na lava afunda até os joelhos; na água quem decide a altura é o nado
+    hero.root.position.y = st.playerZ * PX_TO_3D + (liquid === 'lava' ? surface - 0.42 : 0);
+    // o relevo só existe ao ar livre; ponte é plana
+    hero.ground =
+      liquid || st.inDungeon || st.inInterior || st.playerZ > 0.5
+        ? null
+        : (x, z) => this.getSurfaceHeightAt3D(st, x, z);
     if (st.inDungeon) this.stepSurface = 'stone';
     else if (st.inInterior) this.stepSurface = 'wood';
     else {
@@ -4632,7 +4602,8 @@ export class World3DOverlayController {
       this.stepSurface = /water/.test(tile) ? 'water' : /bridge|wood/.test(tile) ? 'wood' : /snow|ice/.test(tile) ? 'snow'
         : /sand|desert|dirt/.test(tile) ? 'sand' : /stone|cobble|road|plaza|path|ruin|floor/.test(tile) ? 'stone' : 'grass';
     }
-    hero.update(st.playerAnimName, st.playerActionProgress, dt);
+    if (liquid === 'water') hero.swim(dt, surface);
+    else hero.update(st.playerAnimName, st.playerActionProgress, dt);
     this.weaponFx ??= new WeaponFx(this.scene);
     const move = st.playerAnimName;
     const striking = move.startsWith('atk') || move === 'cast';
@@ -4785,7 +4756,7 @@ export class World3DOverlayController {
     disposePool(this.smokeNodes);
     disposePool(this.leafNodes);
     disposePool(this.sparkleNodes);
-    disposePool(this.waterfallNodes);
+    this.waterfallGroups.forEach((g) => g.userData.dispose());
     disposePool(this.rippleNodes);
     disposePool(this.grassNodes);
     this.chestNodes.clear();

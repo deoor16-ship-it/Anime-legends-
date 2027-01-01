@@ -1,3 +1,4 @@
+import { LAVA_TICK_SECONDS, lavaDamage, liquidAt, type Liquid } from '../world/Liquids';
 import { signatureAttack, type BossElement } from '../world/BossAttacks';
 import { BARKS } from '../audio/barks';
 import { voiceIdFor } from '../audio/voiceKey';
@@ -444,6 +445,10 @@ export class EldoriaScene extends Phaser.Scene {
   private playerZ = 0;
   private playerVz = 0;
   private isJumping = false;
+  /** Água (nadando) ou lava (queimando) sob o herói neste instante. */
+  private liquid: Liquid | null = null;
+  private lavaTick = 0;
+  private swimHintShown = false;
   private invulnTimer = 0;
   private specialCooldown = 0;
   private activeSkillCooldowns: Record<string, number> = {};
@@ -1875,6 +1880,7 @@ export class EldoriaScene extends Phaser.Scene {
 
     this.updateTimers(rawDt);
     this.updatePlayerMovement(rawDt);
+    this.updateLiquid(rawDt);
     if (!this.inDungeon && !this.activeInterior) {
       this.ensureGroundChunksNear(this.player.x, this.player.y);
     }
@@ -1987,6 +1993,7 @@ export class EldoriaScene extends Phaser.Scene {
       playerHasSpeedBoots: appearance.hasSpeedBoots,
       playerFacingRad: resolveRigFacingYaw(this.facingVec.x, this.facingVec.y),
       playerAnimName,
+      playerLiquid: this.liquid,
       playerActionProgress: actionProgress,
       playerActionFlip: this.lastActionFlip,
       playerHitFlash: this.playerHitFlash > 0,
@@ -2189,12 +2196,9 @@ export class EldoriaScene extends Phaser.Scene {
         this.isJumping = false;
         const ltx = Math.floor(this.player.x / TILE_SIZE);
         const lty = Math.floor(this.player.y / TILE_SIZE);
-        const landedWater = !this.inDungeon && !this.activeInterior && this.worldData.tiles[lty]?.[ltx] === 'water';
-        if (!landedWater) soundEngine.playLand();
-        if (landedWater) {
-          soundEngine.playWaterSplash(true);
-          this.spawnBurst(this.player.x, this.player.y, 0xbae6fd, 8);
-        } else {
+        const landed = !this.inDungeon && !this.activeInterior ? liquidAt(this.worldData.tiles, ltx, lty) : null;
+        if (!landed) {
+          soundEngine.playLand();
           this.spawnBurst(this.player.x, this.player.y, 0xcbd5e1, 4);
         }
       }
@@ -2281,7 +2285,8 @@ export class EldoriaScene extends Phaser.Scene {
 
       const sprinting = this.isActionHeld('sprint');
       const standSpeedMult = this.standTransformedTimer > 0 ? 1.26 : 1.0;
-      const spd = this.stats.moveSpeed * wpnMoveBehavior.walkMoveMult * standSpeedMult * (sprinting ? 1.28 : 1.0);
+      const footing = this.playerZ > 2 ? 1.18 : this.liquid === 'water' ? 0.62 : this.liquid === 'lava' ? 0.72 : 1;
+      const spd = this.stats.moveSpeed * wpnMoveBehavior.walkMoveMult * standSpeedMult * (sprinting ? 1.28 : 1.0) * footing;
       this.moveEntityWithCollision(this.player, this.smoothMoveVec.x * spd * dt, this.smoothMoveVec.y * spd * dt, 10);
 
       // Shallow water wade splash sound & particles
@@ -2296,7 +2301,7 @@ export class EldoriaScene extends Phaser.Scene {
       }
 
       // Subtle pixel footstep dust puff + magic/spirit hand motes when moving
-      if (this.playerZ <= 0 && this.stepDustTimer <= 0 && rawMag > 0.08) {
+      if (this.playerZ <= 0 && !this.liquid && this.stepDustTimer <= 0 && rawMag > 0.08) {
         this.stepDustTimer = sprinting ? 0.16 : 0.28;
         this.spawnBurst(this.player.x - nx * 4, this.player.y + 1, sprinting ? 0xe2e8f0 : 0xa8a29e, sprinting ? 3 : 2);
         if (
@@ -2354,20 +2359,73 @@ export class EldoriaScene extends Phaser.Scene {
     this.facing = map[octant] ?? 'down';
   }
 
-  private isWorldBlocked(wx: number, wy: number, radius = 10): boolean {
+  private isWorldBlocked(wx: number, wy: number, radius = 10, passLiquids = false): boolean {
     return isWorldPositionBlocked(
       wx,
       wy,
       radius,
       this.worldData,
       this.worldColliderIndex,
-      this.activeLayout
+      this.activeLayout,
+      passLiquids
     );
   }
 
+  /** Guarda-corpo: em cima da ponte só se cai na água ou na lava saltando. */
+  private playerPassesLiquids(): boolean {
+    const tile = this.worldData.tiles[Math.floor(this.player.y / TILE_SIZE)]?.[Math.floor(this.player.x / TILE_SIZE)];
+    return tile !== 'bridge' || this.playerZ > 8;
+  }
+
+  private updateLiquid(dt: number): void {
+    const dry = this.inDungeon || this.activeInterior || this.playerZ > 2;
+    const kind = dry ? null : liquidAt(this.worldData.tiles, Math.floor(this.player.x / TILE_SIZE), Math.floor(this.player.y / TILE_SIZE));
+    if (kind !== this.liquid) {
+      this.liquid = kind;
+      this.lavaTick = 0;
+      if (kind === 'water') {
+        if (this.rollTimer > 0 || this.dodgeTimer > 0) {
+          this.rollTimer = 0;
+          this.dodgeTimer = 0;
+        }
+        this.custom3DAnim = null;
+        this.actionAnimTimer = 0;
+        this.guardTimer = 0;
+        soundEngine.playWaterSplash(true);
+        this.spawnBurst(this.player.x, this.player.y, 0xbae6fd, 10);
+        if (!this.swimHintShown) {
+          this.swimHintShown = true;
+          this.showBanner('Nadando: salte para sair mais rápido. Não dá para golpear dentro da água.');
+        }
+      }
+    }
+    if (kind !== 'lava') return;
+    this.lavaTick -= dt;
+    if (this.lavaTick <= 0) {
+      this.lavaTick = LAVA_TICK_SECONDS;
+      this.burnInLava();
+    }
+  }
+
+  private burnInLava(): void {
+    if (this.progress.hp <= 0) return;
+    const damage = lavaDamage(this.stats.maxHp);
+    this.progress.hp = Math.max(0, this.progress.hp - damage);
+    this.playerHitFlash = 0.14;
+    this.player.setTint(0xff7a18).setTintMode(Phaser.TintModes.FILL);
+    soundEngine.playHurt();
+    soundEngine.playSample('fire', { gain: 0.9, priority: 2 });
+    this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.22);
+    this.spawnBurst(this.player.x, this.player.y - 8, 0xff6a00, 14);
+    this.spawnFloatingText(this.player.x, this.player.y - 26, `-${damage} QUEIMANDO`, '#fb923c', true);
+    this.emitHud();
+    if (this.progress.hp <= 0) this.handleDefeat();
+  }
+
   private moveEntityWithCollision(sprite: Phaser.GameObjects.Sprite, dx: number, dy: number, radius = 10): void {
+    const passLiquids = sprite === this.player && this.playerPassesLiquids();
     const res = resolveSweptMovement(sprite.x, sprite.y, dx, dy, radius, (wx, wy, r) =>
-      this.isWorldBlocked(wx, wy, r)
+      this.isWorldBlocked(wx, wy, r, passLiquids)
     );
     sprite.x = res.x;
     sprite.y = res.y;
@@ -2448,6 +2506,7 @@ export class EldoriaScene extends Phaser.Scene {
   }
 
   private performDodge(): void {
+    if (this.liquid) return;
     if (this.dodgeCooldown > 0 || this.dodgeTimer > 0 || this.rollTimer > 0) return;
     if (this.inPrologue) this.prologueSteps.dodge = true;
     this.custom3DAnim = null;
@@ -2466,6 +2525,7 @@ export class EldoriaScene extends Phaser.Scene {
 
   /** Defesa: apara por completo no primeiro instante e reduz o dano enquanto a guarda está erguida. */
   private performBlock(): void {
+    if (this.liquid === 'water') return;
     const now = this.time.now;
     if (now < this.guardReadyAt || this.rollTimer > 0 || this.dodgeTimer > 0 || this.isJumping) return;
     this.guardStarted = now;
@@ -2478,7 +2538,7 @@ export class EldoriaScene extends Phaser.Scene {
   }
 
   private performRoll(): void {
-    if (this.dodgeCooldown > 0 || this.rollTimer > 0 || this.dodgeTimer > 0) return;
+    if (this.liquid || this.dodgeCooldown > 0 || this.rollTimer > 0 || this.dodgeTimer > 0) return;
     if (this.inPrologue) this.prologueSteps.roll = true;
     this.custom3DAnim = 'roll';
     this.rollTimer = ROLL_SECONDS;
@@ -2499,7 +2559,8 @@ export class EldoriaScene extends Phaser.Scene {
     if (this.inPrologue) this.prologueSteps.jump = true;
     this.custom3DAnim = null;
     this.isJumping = true;
-    this.playerVz = 230;
+    // da água sai um pulo curto; da lava, um impulso maior para escapar
+    this.playerVz = this.liquid === 'water' ? 170 : this.liquid === 'lava' ? 260 : 230;
     this.invulnTimer = Math.max(this.invulnTimer, 0.22);
     this.player.play(`${this.currentDeoorTexKey}_jump_${this.facing}`);
     soundEngine.playJump();
@@ -2532,6 +2593,7 @@ export class EldoriaScene extends Phaser.Scene {
   }
 
   private performAttack(): void {
+    if (this.liquid === 'water') return;
     this.aimWithCamera();
     if (this.attackCooldown > 0) return;
     if (this.inPrologue) this.prologueSteps.attack = true;
@@ -3063,6 +3125,7 @@ export class EldoriaScene extends Phaser.Scene {
   }
 
   private performHeavyAttack(): void {
+    if (this.liquid === 'water') return;
     this.aimWithCamera();
     if (this.attackCooldown > 0) return;
     if (this.inPrologue) this.prologueSteps.heavy = true;
@@ -3159,6 +3222,7 @@ export class EldoriaScene extends Phaser.Scene {
   }
 
   private performWeaponSpecial(): void {
+    if (this.liquid === 'water') return;
     this.aimWithCamera();
     const weapon = this.getEquippedWeapon();
     const cat = this.progress.transmogCategory ?? weapon.category;
@@ -5253,8 +5317,10 @@ export class EldoriaScene extends Phaser.Scene {
     this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.4);
     this.spawnFloatingText(this.player.x, this.player.y - 26, `-${mitigated}`, '#ef4444', true);
     this.emitHud();
+    if (this.progress.hp <= 0) this.handleDefeat();
+  }
 
-    if (this.progress.hp <= 0) {
+  private handleDefeat(): void {
       soundEngine.playSting('defeat');
       if (this.inPrologue) {
         if (this.prologueEnding) return;
@@ -5277,7 +5343,6 @@ export class EldoriaScene extends Phaser.Scene {
           bossHpPct: bossPct,
         });
       });
-    }
   }
 
   private firePlayerProjectile(

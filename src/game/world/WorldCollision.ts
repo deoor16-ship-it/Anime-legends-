@@ -195,7 +195,9 @@ export function isWorldPositionBlocked(
   radius: number,
   worldData: EldoriaWorldData,
   colliderIndex: WorldColliderIndex | null,
-  activeLayout: DungeonInteriorLayout | null
+  activeLayout: DungeonInteriorLayout | null,
+  /** O herói entra na água (nada) e na lava (queima); o resto do mundo não. */
+  passLiquids = false
 ): boolean {
   const r = Math.max(1, radius);
   const diag = r * 0.72;
@@ -224,7 +226,11 @@ export function isWorldPositionBlocked(
     const tx = Math.floor(pts[i][0] / TILE_SIZE);
     const ty = Math.floor(pts[i][1] / TILE_SIZE);
     if (tx < 0 || ty < 0 || tx >= MAP_COLS || ty >= MAP_ROWS) return true;
-    if (worldData.solid[ty][tx]) return true;
+    if (worldData.solid[ty][tx]) {
+      const tile = worldData.tiles[ty][tx];
+      const edge = tx === 0 || ty === 0 || tx === MAP_COLS - 1 || ty === MAP_ROWS - 1;
+      if (!passLiquids || edge || (tile !== 'water' && tile !== 'lava')) return true;
+    }
   }
 
   if (colliderIndex) {

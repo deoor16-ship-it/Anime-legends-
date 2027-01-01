@@ -10,6 +10,7 @@ import type { OutfitId, WeaponCategory } from '../../types/game';
 import { combatClip, type MoveName } from './CombatPoses';
 import { equipArmor, type Armor, type Gear } from './ArmorSystem';
 import { isLikelyMobile } from './PerformanceLodSystem';
+import { placeFoot } from './LegIk';
 
 const CLIPS = {
   idle: 'Idle_relaxed', walk: 'Walk_forwards', run: 'Run_jog_forwards', attack: 'Sword_slash',
@@ -146,6 +147,11 @@ function lighten(scene: THREE.Object3D): void {
     }
   });
 }
+
+const SWIM_BONES: VRMHumanBoneName[] = [
+  'hips', 'spine', 'chest', 'neck', 'head', 'leftShoulder', 'rightShoulder', 'leftUpperArm', 'rightUpperArm', 'leftLowerArm', 'rightLowerArm',
+  'leftHand', 'rightHand', 'leftUpperLeg', 'rightUpperLeg', 'leftLowerLeg', 'rightLowerLeg', 'leftFoot', 'rightFoot',
+];
 
 const Y = new THREE.Vector3(0, 1, 0);
 const Z = new THREE.Vector3(0, 0, 1);
@@ -321,6 +327,12 @@ export class AnimeCharacter {
   private mainGrip: THREE.Object3D | null = null;
   private landTimer = 0;
   private wasAirborne = false;
+  /** Altura do chão (mundo) em (x, z); quando existe, os pés acompanham o relevo. */
+  ground: ((x: number, z: number) => number) | null = null;
+  private socks: THREE.Object3D[] = [];
+  private swimming = false;
+  private swimPhase = 0;
+  private swimBlend = 0;
 
   private constructor(readonly vrm: VRM, clips: Array<[ClipKey, THREE.AnimationClip]>, height: number) {
     const size = new THREE.Box3().setFromObject(vrm.scene).getSize(new THREE.Vector3());
@@ -388,6 +400,7 @@ export class AnimeCharacter {
     sock.scale.setScalar(0.92 / this.root.scale.x);
     sock.add(weapon);
     hand.add(sock);
+    this.socks.push(sock);
     if (side === 'right') {
       this.carry = CARRY[category];
       this.mainGrip = weapon;
@@ -397,6 +410,7 @@ export class AnimeCharacter {
 
   unequipAll(): void {
     this.held = [];
+    this.socks = [];
     this.carry = undefined;
     this.mainGrip = null;
   }
@@ -469,7 +483,17 @@ export class AnimeCharacter {
     const bone = (n: VRMHumanBoneName) => this.vrm.humanoid.getRawBoneNode(n)!;
     this.mainGrip.updateWorldMatrix(true, false);
     const target = this.mainGrip.localToWorld(new THREE.Vector3(0, offset, 0));
-    reach(bone('leftUpperArm'), bone('leftLowerArm'), bone('leftHand'), target);
+    const hand = bone('leftHand');
+    reach(bone('leftUpperArm'), bone('leftLowerArm'), hand, target);
+    // quem segura é a palma, não o pulso: desconta a distância entre os dois
+    const middle = this.vrm.humanoid.getRawBoneNode('leftMiddleProximal');
+    if (!middle) return;
+    for (let pass = 0; pass < 2; pass++) {
+      hand.updateWorldMatrix(true, true);
+      const wrist = hand.getWorldPosition(new THREE.Vector3());
+      const palm = middle.getWorldPosition(new THREE.Vector3()).sub(wrist).multiplyScalar(0.85);
+      reach(bone('leftUpperArm'), bone('leftLowerArm'), hand, target.clone().sub(palm));
+    }
   }
 
   /** Gira o punho para a arma apontar para a frente nas poses de locomoção. */
@@ -599,6 +623,90 @@ export class AnimeCharacter {
     return action;
   }
 
+  /** Pés no relevo: cada um sobe ou desce conforme o chão sob ele, e o quadril acompanha o mais baixo. */
+  private plantFeet(): void {
+    if (!this.ground) return;
+    this.root.updateWorldMatrix(true, true);
+    const at = this.root.getWorldPosition(new THREE.Vector3());
+    const base = this.ground(at.x, at.z);
+    const legs = (['left', 'right'] as const).map((side) => {
+      const thigh = this.vrm.humanoid.getRawBoneNode(`${side}UpperLeg`)!;
+      const shin = this.vrm.humanoid.getRawBoneNode(`${side}LowerLeg`)!;
+      const foot = this.vrm.humanoid.getRawBoneNode(`${side}Foot`)!;
+      const pos = foot.getWorldPosition(new THREE.Vector3());
+      const lift = THREE.MathUtils.clamp(this.ground!(pos.x, pos.z) - base, -0.22, 0.22);
+      return { thigh, shin, foot, pos, lift };
+    });
+    if (legs.every((l) => Math.abs(l.lift) < 0.008)) return;
+    const drop = Math.min(0, ...legs.map((l) => l.lift));
+    const scale = this.root.getWorldScale(new THREE.Vector3()).y;
+    this.vrm.scene.position.y = drop / scale;
+    this.root.updateWorldMatrix(true, true);
+    const front = this.vrm.meta.metaVersion === '0' ? -1 : 1;
+    const forward = new THREE.Vector3(0, 0, front).applyQuaternion(this.vrm.scene.getWorldQuaternion(new THREE.Quaternion()));
+    for (const l of legs) {
+      const target = l.pos.clone();
+      target.y += l.lift;
+      placeFoot(l.thigh, l.shin, l.foot, target, forward);
+    }
+  }
+
+  /** Nado: crawl quando avança, pernadas para boiar quando parado. `waterline` é a altura da água no grupo pai. */
+  swim(dt: number, waterline: number): void {
+    const pos = this.root.getWorldPosition(new THREE.Vector3());
+    if (this.lastPos && dt > 0) {
+      const v = Math.hypot(pos.x - this.lastPos.x, pos.z - this.lastPos.z) / dt;
+      if (v < 40) this.speed += (v - this.speed) * Math.min(1, dt * 8);
+    }
+    this.lastPos = pos;
+    if (!this.swimming) {
+      this.swimming = true;
+      this.mixer.stopAllAction();
+      this.current = null;
+      this.vrm.scene.position.y = 0;
+      this.socks.forEach((s) => (s.visible = false));
+    }
+    this.swimBlend += ((this.speed > 0.35 ? 1 : 0) - this.swimBlend) * Math.min(1, dt * 5);
+    const k = this.swimBlend;
+    this.swimPhase += dt * (2.6 + 2.4 * k);
+    const t = this.swimPhase;
+    const f = this.vrm.meta.metaVersion === '0' ? -1 : 1;
+    const bone = (n: VRMHumanBoneName) => this.vrm.humanoid.getNormalizedBoneNode(n);
+    for (const n of SWIM_BONES) bone(n)?.quaternion.identity();
+
+    const tilt = THREE.MathUtils.lerp(0.14, 1.32, k);
+    bone('hips')?.rotation.set(f * tilt, k * Math.sin(t) * 0.16, 0);
+    bone('neck')?.rotation.set(-f * tilt * 0.38, 0, 0);
+    bone('head')?.rotation.set(-f * tilt * 0.38, 0, 0);
+
+    for (const side of ['left', 'right'] as const) {
+      const s = side === 'right' ? -f : f;
+      const phase = t + (side === 'right' ? 0 : Math.PI);
+      // braçada: à frente, puxa por baixo, volta por cima
+      const crawl = new THREE.Vector3(s * 0.24, Math.cos(phase), Math.sin(phase) * f).normalize();
+      // boiando: braços abertos remando
+      const tread = new THREE.Vector3(s, -0.32 + Math.sin(phase) * 0.16, f * (0.3 + Math.cos(phase) * 0.28)).normalize();
+      const dir = tread.lerp(crawl, k).normalize();
+      bone(`${side}UpperArm`)?.quaternion.setFromUnitVectors(new THREE.Vector3(s, 0, 0), dir);
+      bone(`${side}LowerArm`)?.quaternion.setFromAxisAngle(Y, -s * f * THREE.MathUtils.lerp(0.9, 0.35 + Math.max(0, -Math.sin(phase)) * 0.9, k));
+      const kick = Math.sin(phase * THREE.MathUtils.lerp(1, 2.6, k));
+      bone(`${side}UpperLeg`)?.rotation.set(-f * THREE.MathUtils.lerp(0.35 + kick * 0.35, kick * 0.34, k), 0, 0);
+      bone(`${side}LowerLeg`)?.rotation.set(f * THREE.MathUtils.lerp(0.75 - kick * 0.35, 0.22 + Math.max(0, kick) * 0.35, k), 0, 0);
+    }
+    this.closeHands();
+    this.vrm.update(dt);
+    // parado a água fica no peito; nadando, o corpo deita na superfície
+    const hips = (this.vrm.humanoid.normalizedRestPose.hips?.position?.[1] ?? 1) * this.root.scale.y;
+    this.root.position.y = waterline - THREE.MathUtils.lerp(hips * 1.3, hips * 0.98, k) + Math.sin(t * 1.3) * 0.03;
+  }
+
+  private stopSwimming(): void {
+    if (!this.swimming) return;
+    this.swimming = false;
+    for (const n of SWIM_BONES) this.vrm.humanoid.getNormalizedBoneNode(n)?.quaternion.identity();
+    this.socks.forEach((s) => (s.visible = true));
+  }
+
   /** `progress` (0..1) sincroniza golpes e esquivas com o tempo de combate do jogo. */
   update(anim: CharacterAnimState, progress: number, dt: number): void {
     // velocidade real no mundo: decide andar/correr e o ritmo dos passos
@@ -610,6 +718,8 @@ export class AnimeCharacter {
       if (local < 40) this.speed += (local - this.speed) * Math.min(1, dt * 12);
     }
     this.lastPos = pos;
+    this.stopSwimming();
+    this.vrm.scene.position.y = 0;
     let key = clipFor(anim);
     const airborne = key === 'jump';
     if (this.wasAirborne && !airborne) this.landTimer = 0.22;
@@ -660,6 +770,8 @@ export class AnimeCharacter {
     this.closeHands();
     this.vrm.update(dt);
     this.supportHand(key);
+    if (key === 'idle' || key === 'land' || isMove || key === 'block') this.plantFeet();
+    else if (RUNS.has(key) && this.speed < 2.4) this.plantFeet();
     if (this.onStep && RUNS.has(key)) this.detectStep(key);
     else this.stepKey = null;
   }
