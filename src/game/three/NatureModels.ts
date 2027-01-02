@@ -9,14 +9,20 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 type Palette = Record<string, number>;
 interface Variant { files: string[]; palette: Palette; scale: number }
 
+/** Árvores com textura (Quaternius Textured Stylized Trees, CC0): modelo, casca e folhagem. */
+const tree = (model: string, bark: string, leaves = '') => `${model}|${bark}|${leaves}`;
+
 const BARK = 0x6b4430;
 const LEAF: Palette = { Wood: BARK, Green: 0x4f9a46, DarkGreen: 0x2f6f3a, Rock: 0x8b93a3, Berry: 0xd63a52, LightOrange: 0xf2b84b };
 
 export const NATURE_KINDS: Record<string, Variant> = {
-  tree: { files: ['CommonTree_1', 'CommonTree_3', 'CommonTree_5'], palette: LEAF, scale: 1.45 },
-  tree_sakura: { files: ['CommonTree_1', 'CommonTree_3'], palette: { Wood: 0x5a3a36, Green: 0xf59ac0, DarkGreen: 0xe374a8 }, scale: 1.4 },
-  tree_void: { files: ['Willow_Dead_1', 'CommonTree_Dead_2'], palette: { Wood: 0x4a2f6b }, scale: 1.45 },
-  pine: { files: ['PineTree_1', 'PineTree_3'], palette: { ...LEAF, Green: 0x2f7a55 }, scale: 1.55 },
+  tree: {
+    files: [tree('Tree_1', 'bark', 'green'), tree('Tree_2', 'bark', 'green'), tree('Tree_5', 'bark', 'green'), tree('Birch_3', 'birch_bark', 'birch'), tree('Tree_1', 'bark', 'orange')],
+    palette: LEAF, scale: 1.45,
+  },
+  tree_sakura: { files: [tree('Tree_1', 'bark', 'pink'), tree('Tree_2', 'bark', 'pink')], palette: LEAF, scale: 1.4 },
+  tree_void: { files: [tree('DeadTree_2', 'dead_bark'), tree('DeadTree_5', 'dead_bark'), tree('Tree_5', 'dead_bark', 'purple')], palette: LEAF, scale: 1.45 },
+  pine: { files: [tree('Pine_1', 'bark', 'pine'), tree('Pine_3', 'bark', 'pine')], palette: LEAF, scale: 1.55 },
   palm: { files: ['PalmTree_1', 'PalmTree_3'], palette: LEAF, scale: 1.4 },
   cactus: { files: ['Cactus_1', 'Cactus_3'], palette: { ...LEAF, Green: 0x3f8f55 }, scale: 1.1 },
   rock: { files: ['Rock_Moss_1', 'Rock_Moss_3', 'Rock_Moss_5'], palette: { ...LEAF, Green: 0x6b9a4a }, scale: 1 },
@@ -65,6 +71,71 @@ export class NatureBank {
   private material = new THREE.MeshLambertMaterial({ vertexColors: true });
   private rockMaterial = createRockMaterial();
   private disposed = false;
+  private textured = new Map<string, Promise<{ parts: Array<{ geo: THREE.BufferGeometry; material: THREE.Material }>; height: number }>>();
+  private surfaces = new Map<string, THREE.MeshLambertMaterial>();
+
+  /** Um material por textura, dividido entre todas as árvores. */
+  private surface(file: string, foliage: boolean): THREE.MeshLambertMaterial {
+    let material = this.surfaces.get(file);
+    if (!material) {
+      const map = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/tree_${file}.webp`);
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.wrapS = map.wrapT = THREE.RepeatWrapping;
+      material = new THREE.MeshLambertMaterial(
+        foliage ? { map, alphaTest: 0.5, side: THREE.DoubleSide, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.12 } : { map }
+      );
+      // folhas encostadas na câmera somem em pontilhado, para o herói nunca ficar escondido
+      if (foliage) {
+        material.onBeforeCompile = (shader) => {
+          shader.fragmentShader = shader.fragmentShader.replace(
+            '#include <clipping_planes_fragment>',
+            `#include <clipping_planes_fragment>
+  {
+    float near = smoothstep(2.5, 6.0, length(vViewPosition));
+    if (near < fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
+  }`
+          );
+        };
+        material.customProgramCacheKey = () => 'foliage-near-fade';
+      }
+      this.surfaces.set(file, material);
+    }
+    return material;
+  }
+
+  private loadTree(key: string) {
+    let p = this.textured.get(key);
+    if (!p) {
+      const [model, bark, leaves] = key.split('|');
+      p = this.loader.loadAsync(`${import.meta.env.BASE_URL}models/trees/${model}.glb`).then((gltf) => {
+        gltf.scene.updateMatrixWorld(true);
+        const split: Record<'bark' | 'leaves', THREE.BufferGeometry[]> = { bark: [], leaves: [] };
+        gltf.scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const geo = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+          geo.applyMatrix4(mesh.matrixWorld);
+          split[/leaves/i.test((mesh.material as THREE.Material).name) ? 'leaves' : 'bark'].push(geo);
+        });
+        const box = new THREE.Box3();
+        for (const geo of [...split.bark, ...split.leaves]) {
+          geo.computeBoundingBox();
+          box.union(geo.boundingBox!);
+        }
+        const parts = (['bark', 'leaves'] as const)
+          .filter((part) => split[part].length && (part === 'bark' || leaves))
+          .map((part) => {
+            const geo = mergeGeometries(split[part])!;
+            geo.translate(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
+            return { geo, material: this.surface(part === 'bark' ? bark : `leaves_${leaves}`, part === 'leaves') as THREE.Material };
+          });
+        return { parts, height: box.max.y - box.min.y };
+      });
+      p.catch(() => this.textured.delete(key));
+      this.textured.set(key, p);
+    }
+    return p;
+  }
 
   private load(kind: string, file: string) {
     const key = `${kind}/${file}`;
@@ -108,16 +179,25 @@ export class NatureBank {
     const variant = NATURE_KINDS[kind];
     if (!variant) return false;
     const pick = Math.abs(seed);
-    this.load(kind, variant.files[pick % variant.files.length])
-      .then(({ geo, height }) => {
+    const file = variant.files[pick % variant.files.length];
+    const loading = file.includes('|')
+      ? this.loadTree(file)
+      : this.load(kind, file).then(({ geo, height }) => ({
+          parts: [{ geo, material: (kind === 'rock' ? this.rockMaterial.material : this.material) as THREE.Material }],
+          height,
+        }));
+    loading
+      .then(({ parts, height }) => {
         if (this.disposed) return;
-        const mesh = new THREE.Mesh(geo, kind === 'rock' ? this.rockMaterial.material : this.material);
-        // pequenas diferenças de tamanho e giro para não parecer copiado
-        mesh.scale.setScalar(((spriteHeight * variant.scale) / height) * (0.86 + (pick % 7) * 0.045));
-        mesh.rotation.y = (pick % 13) * 0.483;
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        group.add(mesh);
+        for (const { geo, material } of parts) {
+          const mesh = new THREE.Mesh(geo, material);
+          // pequenas diferenças de tamanho e giro para não parecer copiado
+          mesh.scale.setScalar(((spriteHeight * variant.scale) / height) * (0.86 + (pick % 7) * 0.045));
+          mesh.rotation.y = (pick % 13) * 0.483;
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          group.add(mesh);
+        }
       })
       .catch((e) => console.warn(`Cenário 3D ${kind} indisponível:`, e));
     return true;
@@ -127,6 +207,11 @@ export class NatureBank {
     this.disposed = true;
     this.material.dispose();
     this.rockMaterial.dispose();
+    this.surfaces.forEach((m) => {
+      m.map?.dispose();
+      m.dispose();
+    });
+    this.textured.forEach((p) => p.then(({ parts }) => parts.forEach(({ geo }) => geo.dispose())).catch(() => {}));
     this.cache.forEach((p) => p.then(({ geo }) => geo.dispose()).catch(() => {}));
   }
 }

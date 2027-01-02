@@ -13,3 +13,4 @@ Corrida, corrida com espada, arrancada e rolamento: Mixamo (Adobe), convertidas 
 
 - `anim/ual2.glb`: Universal Animation Library 2, de Quaternius (CC0 1.0).
 - `dungeon/*.glb`: Updated Modular Dungeon, de Quaternius (CC0 1.0).
+- `trees/*.glb` e `textures/tree_*`: Textured Stylized Trees, de Quaternius (CC0 1.0).
