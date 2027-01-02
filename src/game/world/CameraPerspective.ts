@@ -149,7 +149,9 @@ export function computeShoulderCameraRig(
   yawRad: number,
   pitchRad: number,
   zoom: number,
-  distanceScale = 1
+  distanceScale = 1,
+  /** Largura / altura da tela: em pé a câmera centraliza o herói, abre o ângulo e recua. */
+  aspect = 16 / 9
 ): CameraRig3D {
   const preset = CAMERA_MODE_PRESETS.third_person;
   const pitch = Math.max(MIN_SHOULDER_PITCH_RAD, Math.min(MAX_SHOULDER_PITCH_RAD, clampFirstPersonPitch(pitchRad)));
@@ -157,8 +159,9 @@ export function computeShoulderCameraRig(
   const cosY = Math.cos(yawRad);
   const dir = { x: sinY * Math.cos(pitch), y: Math.sin(pitch), z: cosY * Math.cos(pitch) };
   const scale = Math.max(0.2, Math.min(1, distanceScale));
-  const distance = preset.backOffsetTiles * (preset.defaultZoom / clampCameraZoom(zoom)) * scale;
-  const side = preset.sideOffsetTiles * Math.min(1, scale * 1.4);
+  const narrow = Math.max(0, Math.min(1, (1.5 - aspect) / 1.04));
+  const distance = preset.backOffsetTiles * (preset.defaultZoom / clampCameraZoom(zoom)) * scale * (1 + 0.24 * narrow);
+  const side = preset.sideOffsetTiles * Math.min(1, scale * 1.4) * (1 - 0.82 * narrow);
   const pivot = { x: anchorX + cosY * side, y: anchorY + preset.heightTiles, z: anchorZ - sinY * side };
 
   return {
@@ -168,7 +171,7 @@ export function computeShoulderCameraRig(
       z: pivot.z - dir.z * distance,
     },
     lookAt: { x: pivot.x + dir.x * 8, y: pivot.y + dir.y * 8, z: pivot.z + dir.z * 8 },
-    fovDeg: preset.fovDeg,
+    fovDeg: preset.fovDeg + 12 * narrow,
   };
 }
 

@@ -41,7 +41,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   }, [existingSave, onContinue, onStartNew]);
 
   return (
-    <div className="fixed inset-0 z-30 flex flex-col justify-between overflow-hidden bg-[#080d16]">
+    <div className="title-screen fixed inset-0 z-30 flex flex-col justify-between overflow-hidden bg-[#080d16]">
       {/* Clean text-free Eldoria key-art backdrop based on user's chosen art direction */}
       <img
         src={eldoriaMenuBg}

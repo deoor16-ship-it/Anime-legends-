@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildLiquidMap, cornerShore, lavaDamage, liquidAt, shoreDistance } from './Liquids';
+import { buildLiquidMap, cornerShore, lavaDamage, liquidAt, shoreDistance, shoreJitter, shoreRing } from './Liquids';
 import { isWorldPositionBlocked } from './WorldCollision';
 import { buildEldoriaWorld, MAP_COLS, MAP_ROWS, TILE_SIZE } from './EldoriaMap';
 
@@ -46,4 +46,11 @@ test('margem: 0 encostado na terra e 1 em água funda', () => {
   assert.equal(dist[4 * cols + 8], 3);
   assert.equal(cornerShore(dist, cols, 1, 4), 0);
   assert.equal(cornerShore(dist, cols, 8, 4), 1);
+});
+
+test('anel de margem e beira irregular', () => {
+  assert.deepEqual([...shoreRing(new Uint8Array([0, 0, 2, 0, 0]), 5)], [0, 2, 0, 2, 0]);
+  const a = shoreJitter(3, 4);
+  assert.deepEqual(a, shoreJitter(3, 4));
+  assert.ok(Math.abs(a.x) <= 0.35 && Math.abs(a.y) <= 0.12 && Math.abs(a.z) <= 0.35);
 });

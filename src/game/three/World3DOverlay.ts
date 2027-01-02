@@ -44,7 +44,7 @@ import {
 import { AnimeCharacter } from './AnimeCharacter';
 import { UltimateFx } from './UltimateFx';
 import { detailFloor } from './MedievalTextures';
-import { buildLiquidMap, shoreDistance } from '../world/Liquids';
+import { buildLiquidMap, shoreDistance, shoreJitter, shoreRing } from '../world/Liquids';
 import { LIQUID_LEVEL, LiquidFx, buildLiquidGeometry, createLiquidMaterial, createWaterfall, createLiquidUniforms, waveHeight } from './Liquids3D';
 import { HIT_AT, WeaponFx } from './WeaponFx';
 import type { Gear } from './ArmorSystem';
@@ -1594,6 +1594,18 @@ export class World3DOverlayController {
     return hillY;
   }
 
+  /** Vértice entre terra e líquido (pontes ficam retas, as tábuas precisam encaixar). */
+  private isShoreVertex(tiles: EldoriaWorldData['tiles'], gx: number, gz: number): boolean {
+    let wet = 0;
+    for (let dz = -1; dz <= 0; dz++)
+      for (let dx = -1; dx <= 0; dx++) {
+        const t = tiles[gz + dz]?.[gx + dx];
+        if (t === 'bridge') return false;
+        if (t === 'water' || t === 'lava') wet++;
+      }
+    return wet > 0 && wet < 4;
+  }
+
   private ensureOverworldGround(st: World3DSyncState): void {
     if (!this.riverDetailBuilt) {
       this.ensureOverworldRiverAndRocks(st);
@@ -1652,7 +1664,14 @@ export class World3DOverlayController {
       for (let vi = 0; vi < pos.count; vi++) {
         const gx = Math.round(centerX + pos.getX(vi));
         const gz = Math.round(centerZ + pos.getZ(vi));
-        pos.setY(vi, this.getVertexElevation(st.worldData.tiles, gx, gz));
+        let elevation = this.getVertexElevation(st.worldData.tiles, gx, gz);
+        if (this.isShoreVertex(st.worldData.tiles, gx, gz)) {
+          const jitter = shoreJitter(gx, gz);
+          pos.setX(vi, pos.getX(vi) + jitter.x);
+          pos.setZ(vi, pos.getZ(vi) + jitter.z);
+          elevation += jitter.y;
+        }
+        pos.setY(vi, elevation);
       }
       pos.needsUpdate = true;
       geo.computeVertexNormals();
@@ -1689,12 +1708,13 @@ export class World3DOverlayController {
     this.sharedMats.push(waterMat, lavaMat);
     const liquidMap = buildLiquidMap(tiles);
     const liquidDist = shoreDistance(liquidMap, cols);
+    const banks = shoreRing(liquidMap, cols);
     const liquidSub = this.isSoftwareGl || isLikelyMobile() ? 1 : 2;
     this.liquidFx = new LiquidFx(liquidMap, cols);
     this.overworldGroup.add(this.liquidFx.root);
     for (const spot of st.worldData.animatedSpots) {
       if (spot.kind !== 'waterfall') continue;
-      const fall = createWaterfall(spot.tx + 0.5, spot.ty + 0.5, this.liquidUniforms, null);
+      const fall = createWaterfall(spot.tx + 0.5, spot.ty + 0.5, this.liquidUniforms, this.isSoftwareGl || this.isMobile ? '1k' : '2k');
       this.waterfallGroups.push(fall);
       this.overworldGroup.add(fall);
     }
@@ -1746,7 +1766,11 @@ export class World3DOverlayController {
         for (let ty = tyStart; ty < tyEnd; ty++) {
           for (let tx = txStart; tx < txEnd; tx++) {
             const t = tiles[ty][tx];
-            if (t !== 'water' && t !== 'bridge' && t !== 'lava') continue;
+            if (t !== 'water' && t !== 'bridge' && t !== 'lava') {
+              const bank = banks[ty * cols + tx];
+              if (bank) (bank === 2 ? lavaCells : waterCells).push(tx, ty);
+              continue;
+            }
             const lava = liquidMap[ty * cols + tx] === 2;
             (lava ? lavaCells : waterCells).push(tx, ty);
             if (t === 'lava') continue;
@@ -2212,9 +2236,11 @@ export class World3DOverlayController {
       roughness: 0.88,
       metalness: 0.05,
     });
-    const stone = layout.kind === 'tavern' ? 'wood' : layout.kind === 'glacier_citadel' ? 'blocks'
+    const icy = layout.kind === 'glacier_citadel';
+    if (icy) floorMat.roughness = 0.45;
+    const stone = layout.kind === 'tavern' ? 'wood' : icy ? 'snow'
       : layout.kind === 'boss_dungeon' || layout.kind === 'abyssal_catacombs' ? 'rock' : 'ruin';
-    detailFloor(floorMat, stone, this.isMobile || this.isSoftwareGl ? '1k' : '2k', this.renderer.capabilities.getMaxAnisotropy());
+    detailFloor(floorMat, stone, this.isMobile || this.isSoftwareGl ? '1k' : '2k', this.renderer.capabilities.getMaxAnisotropy(), icy ? [0.7, 0.95, 1.35] : undefined);
     this.interiorLocalGeos.push(floorGeo);
     this.interiorLocalMats.push(floorMat);
     const floorMesh = new THREE.Mesh(floorGeo, floorMat);
@@ -3515,10 +3541,10 @@ export class World3DOverlayController {
       );
     } else {
       // aproxima na hora quando há parede no caminho e volta devagar
-      const full = computeShoulderCameraRig(px3d, py3d, pz3d, yaw, pitch, st.zoom);
+      const full = computeShoulderCameraRig(px3d, py3d, pz3d, yaw, pitch, st.zoom, 1, this.camera.aspect);
       const free = this.cameraFreeFraction(st, px3d, pz3d, full.position.x, full.position.z, hideOverworld);
       this.camDistScale = free < this.camDistScale ? free : this.camDistScale + (free - this.camDistScale) * (1 - Math.exp(-4 * dt));
-      rig = computeShoulderCameraRig(px3d, py3d, pz3d, yaw, pitch, st.zoom, this.camDistScale);
+      rig = computeShoulderCameraRig(px3d, py3d, pz3d, yaw, pitch, st.zoom, this.camDistScale, this.camera.aspect);
     }
     this.smoothCamPos.set(rig.position.x, rig.position.y, rig.position.z);
     this.smoothCamLook.set(rig.lookAt.x, rig.lookAt.y, rig.lookAt.z);

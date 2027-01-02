@@ -13,6 +13,7 @@ import {
   Compass,
   FlaskConical,
   GripHorizontal,
+  Maximize,
   Moon,
   RotateCcw,
   Settings,
@@ -76,6 +77,11 @@ interface GameHudProps {
       | 'potion'
       | 'skip_prologue'
   ) => void;
+}
+
+function toggleFullscreen(): void {
+  if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+  else void document.documentElement.requestFullscreen().catch(() => {});
 }
 
 const SLATE_PANEL =
@@ -214,7 +220,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   const firstIncompleteObj = hud.activeQuest?.objectives.find((o) => o.current < o.required);
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-2.5 sm:p-4">
+    <div className="game-hud pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-2.5 sm:p-4">
       {/* Top Perimeter Row */}
       <div className="flex items-start justify-between gap-2 max-w-full">
         {/* Top-Left: Diamond-Framed Hero Status Card matching reference */}
@@ -417,6 +423,14 @@ export const GameHud: React.FC<GameHudProps> = ({
               className="hidden lg:flex"
               onClick={onToggleMute}
             />
+            {showTouchControls && document.fullscreenEnabled && (
+              <TopIconButton
+                testId="hud-fullscreen"
+                label="Tela"
+                icon={<Maximize className="h-5 w-5 text-[#eef6fc]" />}
+                onClick={toggleFullscreen}
+              />
+            )}
             <TopIconButton
               label="Config"
               keyHint="Esc"
@@ -486,7 +500,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* Top-Center Floating Event / Prologue Tutorial / Stand Transformation Status / Interaction Banner */}
       {!modalOpen && (
-        <div className="pointer-events-none fixed top-[74px] sm:top-[64px] left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1.5 w-[min(92vw,470px)]">
+        <div className="hud-center pointer-events-none fixed top-[74px] sm:top-[64px] left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1.5 w-[min(92vw,470px)]">
           {hud.standTransformed && (
             <div
               data-testid="hud-stand-transformed-badge"

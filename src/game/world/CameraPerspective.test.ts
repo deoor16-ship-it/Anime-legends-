@@ -86,3 +86,13 @@ test('PC/Mobile settings resolve touch controls and 1st-person free mouse-look a
   assert.equal(shouldUseFreeMouseLook('first_person', false, 'mobile'), false);
   assert.equal(shouldUseFreeMouseLook('third_person', false, 'pc'), true);
 });
+
+test('em tela em pé o herói continua dentro do quadro', () => {
+  for (const aspect of [0.46, 0.75, 1, 16 / 9, 2.2]) {
+    const rig = computeShoulderCameraRig(10, 0, 20, 0, 0, 1.42, 1, aspect);
+    const depth = 20 - rig.position.z;
+    const halfWidth = depth * Math.tan((rig.fovDeg * Math.PI) / 360) * aspect;
+    assert.ok(Math.abs(10 - rig.position.x) < halfWidth * 0.6, `aspect ${aspect}`);
+  }
+  assert.deepEqual(computeShoulderCameraRig(10, 0, 20, 0, 0, 1.42), computeShoulderCameraRig(10, 0, 20, 0, 0, 1.42, 1, 2));
+});

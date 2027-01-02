@@ -77,3 +77,30 @@ export function cornerShore(dist: Uint8Array, cols: number, gx: number, gz: numb
     }
   return low / max;
 }
+
+/** Terra encostada em líquido (0 nada, 1 água, 2 lava): a lâmina avança por baixo dela. */
+export function shoreRing(map: Uint8Array, cols: number): Uint8Array {
+  const rows = map.length / cols;
+  const ring = new Uint8Array(map.length);
+  for (let y = 0; y < rows; y++)
+    for (let x = 0; x < cols; x++) {
+      if (map[y * cols + x]) continue;
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx >= 0 && ny >= 0 && nx < cols && ny < rows && map[ny * cols + nx]) ring[y * cols + x] = map[ny * cols + nx];
+        }
+    }
+  return ring;
+}
+
+const grain = (x: number, y: number): number => {
+  const v = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+  return v - Math.floor(v);
+};
+
+/** Quanto um vértice de margem sai da grade, para a beira não virar uma linha reta. */
+export function shoreJitter(gx: number, gz: number): { x: number; y: number; z: number } {
+  return { x: (grain(gx, gz) - 0.5) * 0.7, y: (grain(gx + 37, gz + 11) - 0.5) * 0.24, z: (grain(gx + 5, gz + 71) - 0.5) * 0.7 };
+}

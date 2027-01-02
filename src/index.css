@@ -59,3 +59,13 @@ canvas {
 .rpg-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(220, 38, 38, 0.65);
 }
+
+/* Celular: painéis menores para sobrar jogo na tela */
+@media (pointer: coarse) and (max-height: 500px) {
+  .game-hud { zoom: 0.72; }
+  .title-screen { zoom: 0.72; }
+}
+@media (pointer: coarse) and (max-width: 520px) and (orientation: portrait) {
+  .game-hud { zoom: 0.74; }
+  .hud-center { top: 190px; }
+}

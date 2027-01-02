@@ -176,7 +176,14 @@ const floorCache = new Map<string, THREE.Texture>();
  * Chão de dungeon e taberna: pedra ou madeira do pacote, presa ao mundo, por cima da pintura
  * do cômodo (que continua dando cor, tapetes e marcas).
  */
-export function detailFloor(material: THREE.MeshStandardMaterial, name: string, tier: TextureTier, anisotropy: number): void {
+export function detailFloor(
+  material: THREE.MeshStandardMaterial,
+  name: string,
+  tier: TextureTier,
+  anisotropy: number,
+  /** Cor por cima de tudo (a cidadela glacial puxa para o azul). */
+  tint?: [number, number, number]
+): void {
   const key = `${name}_${tier}`;
   let texture = floorCache.get(key);
   if (!texture) {
@@ -189,11 +196,14 @@ export function detailFloor(material: THREE.MeshStandardMaterial, name: string, 
   const detail = { value: texture };
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uDetail = detail;
+    shader.uniforms.uTint = { value: new THREE.Vector3(...(tint ?? [1, 1, 1])) };
+    // no gelo a pintura escura não pode apagar a neve
+    shader.uniforms.uFloor = { value: tint ? 1.0 : 0.45 };
     shader.vertexShader = 'varying vec2 vFloorXZ;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>',
       '#include <begin_vertex>\nvFloorXZ = (modelMatrix * vec4(transformed, 1.0)).xz;'
     );
-    shader.fragmentShader = 'varying vec2 vFloorXZ;\nuniform sampler2D uDetail;\n' + shader.fragmentShader.replace(
+    shader.fragmentShader = 'varying vec2 vFloorXZ;\nuniform sampler2D uDetail;\nuniform vec3 uTint;\nuniform float uFloor;\n' + shader.fragmentShader.replace(
       '#include <map_fragment>',
       `#include <map_fragment>
        {
@@ -201,7 +211,7 @@ export function detailFloor(material: THREE.MeshStandardMaterial, name: string, 
          vec3 paint = diffuseColor.rgb;
          float lum = dot(paint, vec3(0.299, 0.587, 0.114));
          vec3 hue = mix(vec3(1.0), paint / max(lum, 0.02), 0.55);
-         diffuseColor.rgb = stone * hue * clamp(0.45 + lum * 3.0, 0.45, 1.35);
+         diffuseColor.rgb = stone * hue * uTint * clamp(uFloor + lum * 3.0, uFloor, 1.35);
        }`
     );
   };

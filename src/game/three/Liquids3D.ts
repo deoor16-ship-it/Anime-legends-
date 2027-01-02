@@ -358,8 +358,35 @@ void main() {
 }
 `;
 
+/** Rocha irregular com musgo nas faces viradas para cima. */
+function rockGeometry(radius: number, squash: number, seed: number): THREE.BufferGeometry {
+  const geo = new THREE.IcosahedronGeometry(1, 2);
+  const pos = geo.attributes.position;
+  const point = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    point.fromBufferAttribute(pos, i);
+    // mesmo ponto, mesmo deslocamento: a malha não abre frestas
+    const bump = Math.sin(point.x * 4.1 + seed) * Math.sin(point.y * 5.3 + seed * 2) * Math.sin(point.z * 4.7 - seed);
+    point.multiplyScalar(radius * (1 + bump * 0.32 + Math.sin(point.x * 9 + point.z * 7 + seed) * 0.06));
+    pos.setXYZ(i, point.x, point.y * squash, point.z * 0.9);
+  }
+  geo.computeVertexNormals();
+  const normal = geo.attributes.normal;
+  const colors = new Float32Array(pos.count * 3);
+  const stone = new THREE.Color(0xb9b2a6);
+  const moss = new THREE.Color(0x5f9a34);
+  const color = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const patch = 0.5 + 0.5 * Math.sin(pos.getX(i) * 7 + seed) * Math.sin(pos.getZ(i) * 6 - seed);
+    color.copy(stone).lerp(moss, THREE.MathUtils.smoothstep(normal.getY(i) + patch * 0.5, 0.5, 0.95));
+    colors.set([color.r, color.g, color.b], i * 3);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geo;
+}
+
 /** Cachoeira de verdade no lugar (x, z): lâmina curva que cai entre rochas, com névoa na base. */
-export function createWaterfall(x: number, z: number, uniforms: LiquidUniforms, rockMap: THREE.Texture | null): THREE.Group {
+export function createWaterfall(x: number, z: number, uniforms: LiquidUniforms, tier: '1k' | '2k'): THREE.Group {
   const group = new THREE.Group();
   group.position.set(x, LIQUID_LEVEL, z);
   const width = 3.4;
@@ -387,22 +414,24 @@ export function createWaterfall(x: number, z: number, uniforms: LiquidUniforms, 
   water.renderOrder = 3;
   group.add(water);
 
-  const rockGeo = new THREE.DodecahedronGeometry(1, 1);
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0x8d8a84, map: rockMap, roughness: 0.95, flatShading: true });
+  const rockMap = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/rock_${tier}.webp`);
+  rockMap.wrapS = rockMap.wrapT = THREE.RepeatWrapping;
+  rockMap.colorSpace = THREE.SRGBColorSpace;
+  const rockMat = new THREE.MeshStandardMaterial({ map: rockMap, vertexColors: true, roughness: 0.95, flatShading: true });
   // [x, y, z, raio, achatamento]
   const rocks: Array<[number, number, number, number, number]> = [
     [-2.35, 0.3, 0.1, 0.9, 1.1], [2.35, 0.3, 0.1, 0.95, 1.1], [-2.2, 1.5, -0.4, 0.85, 1], [2.15, 1.6, -0.45, 0.8, 1],
     [-1.05, 0.9, -0.95, 1.15, 1.2], [1.05, 0.85, -0.95, 1.2, 1.2], [0, 1.25, -1.15, 1.25, 1], [-2.9, 0.1, 0.8, 0.55, 0.8],
     [2.95, 0.05, 0.9, 0.6, 0.8], [-1.55, 2.15, -0.55, 0.55, 0.9], [1.6, 2.2, -0.55, 0.6, 0.9],
   ];
-  rocks.forEach(([rx, ry, rz, r, squash], i) => {
-    const rock = new THREE.Mesh(rockGeo, rockMat);
+  const rockGeos = rocks.map(([rx, ry, rz, r, squash], i) => {
+    const geo = rockGeometry(r, squash, i);
+    const rock = new THREE.Mesh(geo, rockMat);
     rock.position.set(rx, ry, rz);
-    rock.scale.set(r, r * squash, r * 0.9);
-    rock.rotation.set(i * 1.3, i * 2.1, i * 0.7);
     rock.castShadow = true;
     rock.receiveShadow = true;
     group.add(rock);
+    return geo;
   });
 
   const mist = new THREE.InstancedMesh(
@@ -426,7 +455,8 @@ export function createWaterfall(x: number, z: number, uniforms: LiquidUniforms, 
   group.add(mist);
   group.userData.dispose = () => {
     sheet.dispose();
-    rockGeo.dispose();
+    rockGeos.forEach((g) => g.dispose());
+    rockMap.dispose();
     mist.geometry.dispose();
     [material, rockMat, mist.material as THREE.Material].forEach((m) => m.dispose());
   };
