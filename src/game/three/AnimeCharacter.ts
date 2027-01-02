@@ -19,7 +19,41 @@ const CLIPS = {
 } as const;
 /** Corridas, arrancada e rolamento convertidos do Mixamo (tools/anim/convert_mixamo.mjs). Só o herói usa. */
 const MIXAMO = { run_free: 'run', run_sword: 'run_sword', start: 'start', dive: 'roll' } as const;
-type ClipKey = keyof typeof CLIPS | keyof typeof MIXAMO;
+/** Clipes da Universal Animation Library 2 (Quaternius, CC0). Só o herói usa; salto e pouso substituem os antigos. */
+const UAL = {
+  slash1: 'Sword_Regular_A', slash2: 'Sword_Regular_B', slash3: 'Sword_Regular_C', guard: 'Sword_Block',
+  takeoff: 'NinjaJump_Start', jump: 'NinjaJump_Idle_Loop', land: 'NinjaJump_Land',
+  drink: 'Consume', open: 'Chest_Open', wake: 'LayToIdle',
+} as const;
+type ClipKey = keyof typeof CLIPS | keyof typeof MIXAMO | keyof typeof UAL;
+/** Armas que golpeiam com os cortes gravados; as demais seguem nas poses por categoria. */
+const BLADES: ReadonlySet<string> = new Set(['Espadas Duplas', 'Katana', 'Lâminas Mágicas', 'Espada e Escudo', 'Armas Espirituais']);
+/** Gestos fora de combate: sem correção de punho nem de pernas. */
+const GESTURES: ReadonlySet<ClipKey> = new Set<ClipKey>(['drink', 'open', 'wake']);
+const TAKEOFF_SECONDS = 0.22;
+
+/** Espelha um clipe humanoide (esquerda ↔ direita), para o golpe da segunda espada. */
+function mirrorClip(vrm: VRM, clip: THREE.AnimationClip): THREE.AnimationClip {
+  const nameOf = new Map<string, VRMHumanBoneName>();
+  for (const bone of Object.values(BONES)) {
+    const node = vrm.humanoid.getNormalizedBoneNode(bone);
+    if (node) nameOf.set(node.name, bone);
+  }
+  const tracks = clip.tracks.map((track) => {
+    const copy = track.clone();
+    const [name, prop] = track.name.split('.');
+    const bone = nameOf.get(name);
+    const other = bone?.replace(/^(left|right)/, (side) => (side === 'left' ? 'right' : 'left')) as VRMHumanBoneName | undefined;
+    const node = other && vrm.humanoid.getNormalizedBoneNode(other);
+    if (node) copy.name = `${node.name}.${prop}`;
+    if (prop === 'quaternion') for (let i = 0; i < copy.values.length; i += 4) {
+      copy.values[i + 1] *= -1;
+      copy.values[i + 2] *= -1;
+    }
+    return copy;
+  });
+  return new THREE.AnimationClip(`${clip.name}_mirror`, clip.duration, tracks);
+}
 const RUNS: ReadonlySet<ClipKey> = new Set<ClipKey>(['walk', 'run', 'sprint', 'run_free', 'run_sword']);
 const RANGED: ReadonlySet<string> = new Set(['Arco', 'Grimório', 'Cajado Arcano']);
 const START_SECONDS = 0.28;
@@ -179,6 +213,7 @@ export const CORE_PRELOAD_MODELS: ReadonlyArray<{ path: string; label: string }>
   { path: 'anim/Run_jog_forwards.glb', label: 'Carregando movimentação...' },
   { path: 'anim/Sword_slash.glb', label: 'Afinando golpes de espada...' },
   { path: 'anim/Dodge_roll.glb', label: 'Carregando esquivas e saltos...' },
+  { path: 'anim/ual2.glb', label: 'Ensinando novos golpes a Deoor...' },
   { path: 'npc/lyra.glb', label: 'Reunindo moradores de Valdora...' },
   { path: 'npc/borin.glb', label: 'Preparando a forja de Borin...' },
   { path: 'npc/eron.glb', label: 'Despertando Eron e o Altar...' },
@@ -249,8 +284,7 @@ function restCorrections(rest: GLTF, vrm: VRM, flip: number): Map<string, THREE.
 }
 
 /** `rest` é o manequim em T-pose; os arquivos de animação não guardam a pose de repouso. */
-function retarget(source: GLTF, rest: GLTF, vrm: VRM): THREE.AnimationClip {
-  const clip = source.animations[0];
+function retarget(source: GLTF, rest: GLTF, vrm: VRM, clip = source.animations[0]): THREE.AnimationClip {
   rest.scene.updateMatrixWorld(true);
   const flip = vrm.meta.metaVersion === '0' ? -1 : 1;
   const srcHips = rest.scene.getObjectByName('pelvis')!.getWorldPosition(new THREE.Vector3()).y;
@@ -327,6 +361,9 @@ export class AnimeCharacter {
   private mainGrip: THREE.Object3D | null = null;
   private landTimer = 0;
   private wasAirborne = false;
+  private takeoffTimer = 0;
+  private mirrored: THREE.AnimationAction | null = null;
+  private flask: THREE.Object3D | null = null;
   /** Altura do chão (mundo) em (x, z); quando existe, os pés acompanham o relevo. */
   ground: ((x: number, z: number) => number) | null = null;
   private socks: THREE.Object3D[] = [];
@@ -355,6 +392,11 @@ export class AnimeCharacter {
         action.clampWhenFinished = true;
       }
       this.actions.set(key, action);
+      if (key === 'guard' || key === 'takeoff' || GESTURES.has(key)) {
+        action.setLoop(THREE.LoopOnce, 1);
+        action.clampWhenFinished = true;
+      }
+      if (key === 'slash1') this.mirrored = this.mixer.clipAction(mirrorClip(vrm, clip));
       if (RUNS.has(key)) {
         this.stride.set(key, this.strideSpeed(action));
         this.contacts.set(key, this.footContacts(action));
@@ -590,6 +632,15 @@ export class AnimeCharacter {
           console.warn(`Animação ${name} indisponível:`, e);
         }
       }
+      try {
+        const library = await loadGltf('anim/ual2.glb'); // serve de fonte e de pose de repouso
+        for (const [key, name] of Object.entries(UAL) as Array<[keyof typeof UAL, string]>) {
+          const source = library.animations.find((a) => a.name === name);
+          if (source) clips.push([key, retarget(library, library, vrm, source)]);
+        }
+      } catch (e) {
+        console.warn('Animações extras indisponíveis:', e);
+      }
     }
     return new AnimeCharacter(vrm, clips, height);
   }
@@ -614,6 +665,14 @@ export class AnimeCharacter {
   }
 
   private combatAction(move: MoveName): THREE.AnimationAction {
+    // cortes capturados para as lâminas: direita, esquerda (espelhado nas duplas) e o finalizador
+    if (BLADES.has(this.style!) && (move === 'atk1' || move === 'atk2' || move === 'atk3')) {
+      const recorded =
+        move === 'atk1' ? this.actions.get('slash1')
+        : move === 'atk2' ? (this.style === 'Espadas Duplas' ? this.mirrored : this.actions.get('slash2'))
+        : this.actions.get('slash3');
+      if (recorded) return recorded;
+    }
     const key = `${this.style}:${move}`;
     let action = this.combat.get(key);
     if (!action) {
@@ -621,6 +680,27 @@ export class AnimeCharacter {
       this.combat.set(key, action);
     }
     return action;
+  }
+
+  /** Frasco do Elixir Carmesim na mão que leva à boca. */
+  private showFlask(): void {
+    if (this.flask) return;
+    const hand = this.vrm.humanoid.getRawBoneNode('leftHand');
+    const middle = this.vrm.humanoid.getRawBoneNode('leftMiddleProximal');
+    if (!hand || !middle) return;
+    const flask = new THREE.Group();
+    const glass = new THREE.MeshStandardMaterial({ color: 0xe11d48, emissive: 0x7f1d1d, roughness: 0.2, transparent: true, opacity: 0.92 });
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), glass);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 0.05, 8), glass);
+    const cork = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.018, 8), new THREE.MeshStandardMaterial({ color: 0x8b5a2b }));
+    neck.position.y = 0.06;
+    cork.position.y = 0.092;
+    flask.add(body, neck, cork);
+    flask.position.copy(middle.position).multiplyScalar(0.9);
+    flask.position.y -= 0.035;
+    flask.scale.setScalar(1 / this.root.scale.x);
+    hand.add(flask);
+    this.flask = flask;
   }
 
   /** Pés no relevo: cada um sobe ou desce conforme o chão sob ele, e o quadril acompanha o mais baixo. */
@@ -723,6 +803,8 @@ export class AnimeCharacter {
     let key = clipFor(anim);
     const airborne = key === 'jump';
     if (this.wasAirborne && !airborne) this.landTimer = 0.22;
+    if (airborne && !this.wasAirborne) this.takeoffTimer = TAKEOFF_SECONDS;
+    this.takeoffTimer = airborne ? Math.max(0, this.takeoffTimer - dt) : 0;
     this.wasAirborne = airborne;
     this.landTimer = Math.max(0, this.landTimer - dt);
     const locomotion = key === 'idle' || key === 'walk' || key === 'run';
@@ -743,6 +825,8 @@ export class AnimeCharacter {
       if (this.actions.has(own)) key = own;
     }
     if (anim === 'roll' && this.actions.has('dive')) key = 'dive'; // a esquiva curta segue com o rolamento antigo
+    if (this.takeoffTimer > 0 && this.actions.has('takeoff')) key = 'takeoff';
+    if (key === 'block' && BLADES.has(this.style ?? '') && this.actions.has('guard')) key = 'guard';
     const isMove = this.style !== null && (anim.startsWith('atk') || anim === 'cast');
     const next = isMove ? this.combatAction(anim as MoveName) : (this.actions.get(key) ?? this.actions.get('idle')!);
     if (next !== this.current) {
@@ -751,15 +835,20 @@ export class AnimeCharacter {
       this.current = next;
     }
     const rolling = key === 'roll' || key === 'dive';
-    const scrubbed = isMove || key === 'attack' || rolling || key === 'start';
+    const gesture = GESTURES.has(key);
+    const scrubbed = isMove || key === 'attack' || rolling || key === 'start' || key === 'takeoff' || key === 'guard' || gesture;
     next.paused = scrubbed;
     const stride = this.stride.get(key);
     next.timeScale = stride ? THREE.MathUtils.clamp(this.speed / stride, 0.6, 1.9) : 1;
-    if (key === 'start') next.time = (1 - this.startTimer / START_SECONDS) * 0.7 * next.getClip().duration;
+    const length = next.getClip().duration;
+    if (key === 'takeoff') next.time = (1 - this.takeoffTimer / TAKEOFF_SECONDS) * 0.4 * length;
+    else if (key === 'guard') next.time = Math.min(progress * 4, 1) * 0.3 * length; // ergue a lâmina e segura
+    else if (gesture) next.time = THREE.MathUtils.clamp(progress, 0, 0.999) * length;
+    else if (key === 'start') next.time = (1 - this.startTimer / START_SECONDS) * 0.7 * next.getClip().duration;
     else if (scrubbed) next.time = THREE.MathUtils.clamp(anim === 'windup' ? 0.22 : isMove && this.style ? retime(this.style, progress) : progress, 0, 0.999) * next.getClip().duration;
     this.mixer.update(dt);
     const mocap = key === 'run_free' || key === 'run_sword' || key === 'start';
-    if (!isMove && !rolling && key !== 'death') {
+    if (!isMove && !rolling && !gesture && key !== 'death' && key !== 'guard' && key !== 'takeoff' && key !== 'jump') {
       // as capturas do Mixamo já têm as pernas certas
       if (!mocap) this.straightenLegs();
       if (key !== 'attack') {
@@ -767,9 +856,12 @@ export class AnimeCharacter {
         this.alignGrip();
       }
     }
-    this.closeHands();
+    if (!gesture) this.closeHands();
+    this.socks.forEach((s) => (s.visible = !gesture)); // mãos livres para beber, abrir e levantar
+    if (key === 'drink') this.showFlask();
+    if (this.flask) this.flask.visible = key === 'drink';
     this.vrm.update(dt);
-    this.supportHand(key);
+    if (!gesture) this.supportHand(key);
     if (key === 'idle' || key === 'land' || isMove || key === 'block') this.plantFeet();
     else if (RUNS.has(key) && this.speed < 2.4) this.plantFeet();
     if (this.onStep && RUNS.has(key)) this.detectStep(key);

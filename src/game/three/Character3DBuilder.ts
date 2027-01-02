@@ -33,7 +33,10 @@ export type CharacterAnimState =
   | 'hurt'
   | 'death'
   | 'windup'
-  | 'recover';
+  | 'recover'
+  | 'drink'
+  | 'open'
+  | 'wake';
 
 export type NpcRole3D =
   | 'lyra'

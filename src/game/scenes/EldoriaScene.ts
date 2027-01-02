@@ -1922,6 +1922,14 @@ export class EldoriaScene extends Phaser.Scene {
     }
   }
 
+  /** Gesto fora de combate (beber, abrir, levantar): andar ou agir interrompe. */
+  private playGesture(anim: 'drink' | 'open' | 'wake', seconds: number): void {
+    if (this.liquid || this.isJumping || this.rollTimer > 0) return;
+    this.custom3DAnim = anim;
+    this.actionAnimTimer = seconds;
+    this.actionAnimDuration = seconds;
+  }
+
   private resolvePlayerAnimState(): CharacterAnimState {
     if (this.actionAnimTimer > 0 && this.custom3DAnim) {
       return this.custom3DAnim;
@@ -2134,6 +2142,8 @@ export class EldoriaScene extends Phaser.Scene {
   private updateTimers(dt: number): void {
     this.attackCooldown = Math.max(0, this.attackCooldown - dt);
     this.actionAnimTimer = Math.max(0, this.actionAnimTimer - dt);
+    const gesture = this.custom3DAnim === 'drink' || this.custom3DAnim === 'open' || this.custom3DAnim === 'wake';
+    if (gesture && Math.hypot(this.lastNormVelX, this.lastNormVelY) > 0.1) this.actionAnimTimer = 0;
     if (this.actionAnimTimer <= 0) {
       this.custom3DAnim = null;
     }
@@ -3934,6 +3944,7 @@ export class EldoriaScene extends Phaser.Scene {
     this.player.setPosition(valdoraX, valdoraY).setVisible(true).clearTint();
     this.playerShadow?.setPosition(valdoraX, valdoraY + 2);
     this.invulnTimer = 1.6;
+    this.playGesture('wake', 1.6);
     this.recomputeStats();
     completePrologueInProgress(this.progress, this.stats.maxHp, this.stats.maxEnergy);
     this.refreshDeoorAppearance();
@@ -4400,6 +4411,7 @@ export class EldoriaScene extends Phaser.Scene {
     if (this.progress.hp >= this.stats.maxHp) return;
 
     potion.quantity -= 1;
+    this.playGesture('drink', 1.1);
     this.progress.hp = Math.min(this.stats.maxHp, this.progress.hp + potion.amount);
     soundEngine.playPickup();
     this.spawnFloatingText(this.player.x, this.player.y - 24, `+${potion.amount} HP`, '#4ade80');
@@ -5513,6 +5525,7 @@ export class EldoriaScene extends Phaser.Scene {
         if (inter.kind === 'chest' && !inter.used) {
           inter.used = true;
           inter.sprite.setTexture('prop_chest_open');
+          this.playGesture('open', 1.1);
           this.progress.openedChests.push(inter.id);
           this.progress.coins += inter.rewardCoins ?? 50;
           if (inter.rewardItem) {
