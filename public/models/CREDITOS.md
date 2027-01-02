@@ -12,3 +12,4 @@ Wolf, Cow, Deer, Fox e os modelos de models/nature são de Quaternius (quaterniu
 Corrida, corrida com espada, arrancada e rolamento: Mixamo (Adobe), convertidas por tools/anim/convert_mixamo.mjs. Os FBX originais não são distribuídos.
 
 - `anim/ual2.glb`: Universal Animation Library 2, de Quaternius (CC0 1.0).
+- `dungeon/*.glb`: Updated Modular Dungeon, de Quaternius (CC0 1.0).

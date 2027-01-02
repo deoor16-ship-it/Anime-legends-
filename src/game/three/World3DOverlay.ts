@@ -44,6 +44,8 @@ import {
 import { AnimeCharacter } from './AnimeCharacter';
 import { UltimateFx } from './UltimateFx';
 import { detailFloor } from './MedievalTextures';
+import { buildDungeonDecor, type DungeonDecor } from './DungeonDecor3D';
+import { dungeonTheme } from '../world/DungeonDecor';
 import { buildLiquidMap, shoreDistance, shoreJitter, shoreRing } from '../world/Liquids';
 import { LIQUID_LEVEL, LiquidFx, buildLiquidGeometry, createLiquidMaterial, createWaterfall, createLiquidUniforms, waveHeight } from './Liquids3D';
 import { HIT_AT, WeaponFx } from './WeaponFx';
@@ -2193,6 +2195,8 @@ export class World3DOverlayController {
     }
   }
 
+  private dungeonDecor: DungeonDecor | null = null;
+
   private ensureInteriorRoom(st: World3DSyncState): void {
     const layout = st.activeLayout;
     if (!layout) {
@@ -2211,6 +2215,9 @@ export class World3DOverlayController {
     this.interiorLocalGeos = [];
     this.interiorLocalMats = [];
     this.currentInteriorKey = roomKey;
+    this.dungeonDecor?.group.removeFromParent();
+    this.dungeonDecor?.dispose();
+    this.dungeonDecor = null;
 
     const texKey = `interior_map_${layout.kind}`;
     const rawTex = this.getBaseCanvasTexture(st.phaserScene, texKey);
@@ -2276,7 +2283,13 @@ export class World3DOverlayController {
           : layout.kind === 'glacier_citadel'
           ? this.materialBank.stoneWallMat
           : this.materialBank.darkDungeonWallMat;
-      const wallInst = new THREE.InstancedMesh(wallGeo, wallMat, walls.length);
+      // o topo dos blocos acompanha a cor da dungeon
+      const topMat = wallMat.clone();
+      if (layout.kind !== 'tavern') {
+        topMat.color.set(dungeonTheme(layout.kind).joint);
+        this.interiorLocalMats.push(topMat);
+      }
+      const wallInst = new THREE.InstancedMesh(wallGeo, layout.kind === 'tavern' ? wallMat : topMat, walls.length);
       const dummy = new THREE.Object3D();
       walls.forEach((w, idx) => {
         // Keep southern lip lower so the 3D angled camera never occludes Deoor near entrance
@@ -2290,6 +2303,17 @@ export class World3DOverlayController {
       wallInst.computeBoundingSphere();
       this.interiorGroup.add(wallInst);
       this.interiorMeshes.push(wallInst);
+    }
+
+    const decorated = layout.kind !== 'tavern';
+    if (decorated) {
+      void buildDungeonDecor(layout.tiles, layout.kind, { x: originX, z: originZ }, layout.torches)
+        .then((decor) => {
+          if (this.disposed || this.currentInteriorKey !== roomKey || this.dungeonDecor) return decor.dispose();
+          this.dungeonDecor = decor;
+          this.interiorGroup.add(decor.group);
+        })
+        .catch((e) => console.warn('Enfeites da dungeon indisponíveis:', e));
     }
 
     // Architectural corner pillars inside interior room
@@ -2356,6 +2380,12 @@ export class World3DOverlayController {
       sconce.position.set(originX + tc.tx + 0.5, 0.94, originZ + tc.ty + 0.5);
       const torch = new THREE.Mesh(tGeo, tMat);
       torch.position.set(originX + tc.tx + 0.5, 1.1, originZ + tc.ty + 0.5);
+      if (decorated) {
+        // a tocha do pacote já traz a chama; aqui só o poste que a sustenta
+        torch.visible = false;
+        sconce.position.y = 0.46;
+        sconce.scale.set(1.3, 3.5, 1.3);
+      }
       this.interiorGroup.add(sconce, torch);
       this.interiorMeshes.push(sconce, torch);
     }
